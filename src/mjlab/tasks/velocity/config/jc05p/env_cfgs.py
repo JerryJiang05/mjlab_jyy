@@ -359,6 +359,28 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       "command_threshold": 0.1,
     },
   )
+  cfg.rewards["feet_clearance"] = RewardTermCfg(
+    func=mdp.feet_clearance,
+    weight=-0.35,
+    params={
+      "height_sensor_name": "foot_height_scan",
+      "target_height": 0.07,
+      "command_name": "twist",
+      "command_threshold": 0.1,
+      "asset_cfg": SceneEntityCfg("robot", site_names=_jc05p_foot_sites()),
+    },
+  )
+  cfg.rewards["feet_swing_height"] = RewardTermCfg(
+    func=mdp.feet_swing_height,
+    weight=-0.5,
+    params={
+      "sensor_name": "feet_ground_contact",
+      "height_sensor_name": "foot_height_scan",
+      "target_height": 0.07,
+      "command_name": "twist",
+      "command_threshold": 0.1,
+    },
+  )
 
   cfg.rewards["undesired_contacts"] = RewardTermCfg(
     func=mdp.undesired_contacts,
