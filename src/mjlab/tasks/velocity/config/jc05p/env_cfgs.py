@@ -122,6 +122,7 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       "replay_prob": 0.05,
       "ema_alpha": 0.05,
       "weight_sigma": 0.2,
+      "tracking_error_std": 0.8,
       "min_sample_level": 0,
       "max_sample_level": 9,
     }

@@ -124,6 +124,7 @@ class adaptive_terrain_particles:
     self.replay_prob = float(params.get("replay_prob", 0.05))
     self.ema_alpha = float(params.get("ema_alpha", 0.05))
     self.weight_sigma = float(params.get("weight_sigma", 0.2))
+    self.tracking_error_std = float(params.get("tracking_error_std", 0.8))
     self.min_sample_level = int(params.get("min_sample_level", 0))
     self.max_sample_level = int(params.get("max_sample_level", self.num_rows - 1))
     self.max_sample_level = min(self.max_sample_level, self.num_rows - 1)
@@ -151,7 +152,7 @@ class adaptive_terrain_particles:
     old_levels = terrain.terrain_levels[env_ids].clone()
     old_types = terrain.terrain_types[env_ids].clone()
     valid = self._update_traversability(
-      env, asset, command, env_ids, old_levels, old_types
+      env, asset, command, command_name, env_ids, old_levels, old_types
     )
 
     new_levels, new_types = self._sample_particles(int(env_ids.numel()))
@@ -175,6 +176,7 @@ class adaptive_terrain_particles:
     env: ManagerBasedRlEnv,
     asset: Entity,
     command: torch.Tensor,
+    command_name: str,
     env_ids: torch.Tensor,
     old_levels: torch.Tensor,
     old_types: torch.Tensor,
@@ -186,18 +188,26 @@ class adaptive_terrain_particles:
     if not valid.any():
       return valid
 
-    direction = cmd_xy[valid] / cmd_norm[valid].unsqueeze(1)
-    displacement = (
-      asset.data.root_link_pos_w[env_ids[valid], :2]
-      - env.scene.env_origins[env_ids[valid], :2]
-    )
-    projected_speed = torch.sum(displacement * direction, dim=1) / elapsed[valid]
-    success = projected_speed > self.speed_threshold
+    command_term = env.command_manager.get_term(command_name)
+    tracking_error = None
+    if command_term is not None:
+      tracking_error = command_term.metrics.get("error_vel_xy")
+
+    if tracking_error is not None:
+      error = tracking_error[env_ids[valid]]
+      sample = torch.exp(-torch.square(error / self.tracking_error_std))
+    else:
+      direction = cmd_xy[valid] / cmd_norm[valid].unsqueeze(1)
+      displacement = (
+        asset.data.root_link_pos_w[env_ids[valid], :2]
+        - env.scene.env_origins[env_ids[valid], :2]
+      )
+      projected_speed = torch.sum(displacement * direction, dim=1) / elapsed[valid]
+      sample = (projected_speed > self.speed_threshold).float()
 
     levels = old_levels[valid].long()
     types = old_types[valid].long()
     flat_indices = levels * self.num_cols + types
-    sample = success.float()
 
     flat_visit = self.visit_counts.flatten()
     flat_success = self.success_counts.flatten()
@@ -233,6 +243,17 @@ class adaptive_terrain_particles:
     return levels, types
 
   def _particle_weights(self) -> torch.Tensor:
+    in_band = (self.traversability >= self.traversability_min) & (
+      self.traversability <= self.traversability_max
+    )
+    if not in_band.any():
+      levels = torch.arange(self.num_rows, device=self.device, dtype=torch.float32)
+      level_bias = torch.exp(-0.75 * (levels - float(self.min_sample_level)).clamp(0))
+      weights = level_bias.unsqueeze(1).expand(self.num_rows, self.num_cols).clone()
+      level_mask = torch.zeros_like(weights)
+      level_mask[self.min_sample_level : self.max_sample_level + 1, :] = 1.0
+      return weights * level_mask
+
     center = 0.5 * (self.traversability_min + self.traversability_max)
     band_half_width = 0.5 * (self.traversability_max - self.traversability_min)
     distance = torch.clamp(
