@@ -172,6 +172,10 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.observations["actor"].terms["raw_action_history"].history_length = 2
   cfg.observations["critic"].terms["base_ang_vel"].scale = 0.25
   cfg.observations["critic"].terms["joint_vel"].scale = 0.05
+  cfg.observations["actor"].nan_policy = "warn"
+  cfg.observations["actor"].nan_check_per_term = True
+  cfg.observations["critic"].nan_policy = "warn"
+  cfg.observations["critic"].nan_check_per_term = True
 
   # Fully mirror IsaacLab JC05P reward structure (more_gait_reward profile).
   for reward_name in (
@@ -405,6 +409,9 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     func=mdp.illegal_contact,
     params={"sensor_name": body_ground_touch.name, "force_threshold": 10.0},
   )
+  cfg.terminations["nan_state"] = TerminationTermCfg(
+    func=envs_mdp.nan_detection,
+  )
 
   # Match IsaacLab's 60-dim Classic-RMA privileged vector instead of feeding
   # the full base height scanner as privileged state.
@@ -417,6 +424,8 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     },
     concatenate_terms=True,
     enable_corruption=False,
+    nan_policy="warn",
+    nan_check_per_term=True,
   )
 
   return cfg
