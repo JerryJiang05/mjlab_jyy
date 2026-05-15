@@ -125,6 +125,7 @@ class adaptive_terrain_particles:
     self.ema_alpha = float(params.get("ema_alpha", 0.05))
     self.weight_sigma = float(params.get("weight_sigma", 0.2))
     self.tracking_error_std = float(params.get("tracking_error_std", 0.8))
+    self.min_good_particle_frac = float(params.get("min_good_particle_frac", 0.05))
     self.min_sample_level = int(params.get("min_sample_level", 0))
     self.max_sample_level = int(params.get("max_sample_level", self.num_rows - 1))
     self.max_sample_level = min(self.max_sample_level, self.num_rows - 1)
@@ -193,9 +194,11 @@ class adaptive_terrain_particles:
     if command_term is not None:
       tracking_error = command_term.metrics.get("error_vel_xy")
 
-    if tracking_error is not None:
+    if tracking_error is not None and command_term is not None:
       error = tracking_error[env_ids[valid]]
-      sample = torch.exp(-torch.square(error / self.tracking_error_std))
+      max_command_time = float(command_term.cfg.resampling_time_range[1])
+      mean_error = error * max_command_time / elapsed[valid].clamp(min=env.step_dt)
+      sample = torch.exp(-torch.square(mean_error / self.tracking_error_std))
     else:
       direction = cmd_xy[valid] / cmd_norm[valid].unsqueeze(1)
       displacement = (
@@ -246,7 +249,7 @@ class adaptive_terrain_particles:
     in_band = (self.traversability >= self.traversability_min) & (
       self.traversability <= self.traversability_max
     )
-    if not in_band.any():
+    if in_band.float().mean() < self.min_good_particle_frac:
       levels = torch.arange(self.num_rows, device=self.device, dtype=torch.float32)
       level_bias = torch.exp(-0.75 * (levels - float(self.min_sample_level)).clamp(0))
       weights = level_bias.unsqueeze(1).expand(self.num_rows, self.num_cols).clone()
