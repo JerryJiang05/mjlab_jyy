@@ -1,0 +1,124 @@
+"""Train JC05P RMA student adapter (Step 2 distillation).
+
+Loads a frozen teacher policy + encoder produced by Step 1 (teacher PPO
+training) and trains a ``StudentLatentAdapter`` that maps actor
+observations to the teacher latent space via MSE loss.
+
+Usage::
+
+    uv run python scripts/train_jc05p_student.py \\
+        --teacher-checkpoint logs/rsl_rl/jc05p_velocity_rma_teacher/.../model_20000.pt
+
+    # Additional options
+    uv run python scripts/train_jc05p_student.py \\
+        --teacher-checkpoint <path> \\
+        --num-envs 256 \\
+        --num-iterations 5000 \\
+        --latent-dim 32 \\
+        --lr 1e-3 \\
+        --log-dir logs/rma_student/jc05p \\
+        --device cuda:0
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+
+
+def main() -> None:
+  parser = argparse.ArgumentParser(
+    description="RMA Step 2: train JC05P student adapter via imitation."
+  )
+  parser.add_argument(
+    "--teacher-checkpoint",
+    type=str,
+    default=None,
+    help="Path to model_XXXX.pt from Step 1 teacher training.",
+  )
+  parser.add_argument(
+    "--task",
+    type=str,
+    default="Mjlab-Velocity-Rough-JC05P-RMA",
+    choices=[
+      "Mjlab-Velocity-Rough-JC05P-RMA",
+      "Mjlab-Velocity-Flat-JC05P-RMA",
+      "Mjlab-Velocity-Rough-JC05P",
+      "Mjlab-Velocity-Flat-JC05P",
+    ],
+    help="Task ID to build the environment.",
+  )
+  parser.add_argument("--num-envs", type=int, default=64)
+  parser.add_argument("--num-iterations", type=int, default=5000)
+  parser.add_argument("--latent-dim", type=int, default=32)
+  parser.add_argument("--lr", type=float, default=1e-3)
+  parser.add_argument("--save-interval", type=int, default=500)
+  parser.add_argument(
+    "--log-dir",
+    type=str,
+    default=None,
+    help="Root directory for student checkpoints. Defaults to logs/rma_student/<task>.",
+  )
+  parser.add_argument("--device", type=str, default="cuda:0")
+  args = parser.parse_args()
+
+  import mjlab.tasks  # noqa: F401  – populate registry
+  from mjlab.envs import ManagerBasedRlEnv
+  from mjlab.rl import RslRlVecEnvWrapper
+  from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
+  from mjlab.tasks.velocity.rl import RmaStudentImitationRunner
+
+  env_cfg = load_env_cfg(args.task)
+  env_cfg.scene.num_envs = args.num_envs
+
+  device = args.device
+  if not device.startswith("cuda"):
+    os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
+  else:
+    gpu_id = device.split(":")[-1] if ":" in device else "0"
+    os.environ.setdefault("CUDA_VISIBLE_DEVICES", gpu_id)
+  os.environ.setdefault("MUJOCO_GL", "egl")
+
+  env = ManagerBasedRlEnv(cfg=env_cfg, device=device)
+  rl_cfg = load_rl_cfg(args.task)
+  train_cfg = asdict(rl_cfg)
+  train_cfg["rma_latent_dim"] = args.latent_dim
+  train_cfg["rma_student_lr"] = args.lr
+
+  env_wrapped = RslRlVecEnvWrapper(env)
+
+  log_root = args.log_dir or f"logs/rma_student/{args.task}"
+  run_name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+  log_dir = str(Path(log_root) / run_name)
+
+  runner = RmaStudentImitationRunner(
+    env=env_wrapped,
+    train_cfg=train_cfg,
+    log_dir=log_dir,
+    device=device,
+    teacher_checkpoint=args.teacher_checkpoint,
+  )
+
+  print(
+    f"[train_jc05p_student] Starting student imitation training.\n"
+    f"  task         : {args.task}\n"
+    f"  num_envs     : {args.num_envs}\n"
+    f"  iterations   : {args.num_iterations}\n"
+    f"  latent_dim   : {args.latent_dim}\n"
+    f"  lr           : {args.lr}\n"
+    f"  log_dir      : {log_dir}\n"
+    f"  teacher ckpt : {args.teacher_checkpoint}"
+  )
+
+  runner.learn(
+    num_learning_iterations=args.num_iterations,
+    save_interval=args.save_interval,
+  )
+  env.close()
+
+
+if __name__ == "__main__":
+  main()

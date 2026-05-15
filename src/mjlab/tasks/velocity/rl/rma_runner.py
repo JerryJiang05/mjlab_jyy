@@ -1,0 +1,348 @@
+"""RMA teacher and student runners.
+
+Two-stage training pipeline:
+
+Step 1 – Teacher training (``RmaTeacherRunner``):
+    PPO on-policy training where the policy additionally receives a latent
+    vector produced by a ``TeacherEncoderMLP`` that encodes the privileged
+    ("critic") observations.  The encoder is trained jointly with the
+    policy through the policy gradient.  At the end of each checkpoint save
+    the encoder weights are written alongside the policy as
+    ``teacher_encoder.pt``.
+
+Step 2 – Student imitation (``RmaStudentImitationRunner``):
+    Loads a frozen teacher policy + encoder from Step 1.  Trains a
+    ``StudentLatentAdapter`` that maps *actor* observations (no privileged
+    signal) to the teacher latent space using supervised MSE loss.  The
+    policy weights are frozen; only the adapter is updated.  Once trained
+    the adapter can be packaged with the frozen policy for deployment.
+
+Usage::
+
+    # Step 1
+    runner = RmaTeacherRunner(env, train_cfg, log_dir, device)
+    runner.learn(num_learning_iterations=20_000)
+
+    # Step 2
+    runner = RmaStudentImitationRunner(
+        env, train_cfg, log_dir, device,
+        teacher_checkpoint="logs/.../model_20000.pt",
+    )
+    runner.learn(num_learning_iterations=5_000)
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import torch
+from torch import nn, optim
+
+from mjlab.rl.runner import MjlabOnPolicyRunner
+from mjlab.tasks.velocity.rl.rma_models import StudentLatentAdapter, TeacherEncoderMLP
+
+if TYPE_CHECKING:
+  from rsl_rl.env import VecEnv
+
+
+# ---------------------------------------------------------------------------
+# Step 1: Teacher runner
+# ---------------------------------------------------------------------------
+
+
+class RmaTeacherRunner(MjlabOnPolicyRunner):
+  """PPO on-policy runner with a teacher encoder.
+
+  Adds a ``TeacherEncoderMLP`` on top of the base runner and appends the
+  encoded latent to the actor observations before each policy update.  The
+  encoder is trained jointly with the policy via PPO.
+
+  The privileged (critic) observations are used only to compute the latent.
+  Their encoded representation is detached from the value-function path so
+  the encoder gradient comes entirely through the policy.
+
+  Expects the environment to expose:
+    - obs_dict["actor"]    – ego-centric observations (actor policy input)
+    - obs_dict["critic"]   – privileged observations (encoder input)
+
+  Constructor arguments mirror :class:`~mjlab.rl.runner.MjlabOnPolicyRunner`.
+  One extra key is read from ``train_cfg``:
+    ``rma_latent_dim`` (int, default 32): dimensionality of the encoded latent.
+  """
+
+  def __init__(
+    self,
+    env: VecEnv,
+    train_cfg: dict,
+    log_dir: str | None = None,
+    device: str = "cpu",
+  ) -> None:
+    train_cfg.setdefault("rma_latent_dim", 32)
+    train_cfg["actor"]["class_name"] = (
+      "mjlab.tasks.velocity.rl.rma_models:RmaTeacherActorModel"
+    )
+    train_cfg["actor"]["rma_latent_dim"] = train_cfg["rma_latent_dim"]
+    train_cfg["actor"].setdefault("rma_teacher_hidden_dims", [256, 128])
+    train_cfg["actor"].setdefault("rma_privileged_obs_group", "privileged")
+    super().__init__(env, train_cfg, log_dir, device)
+    self._rma_latent_dim: int = train_cfg.get("rma_latent_dim", 32)
+    self._teacher_encoder: torch.nn.Module | None = getattr(
+      self.alg._raw_actor, "teacher_encoder", None
+    )
+
+  # ------------------------------------------------------------------
+  # Private helpers
+  # ------------------------------------------------------------------
+
+  def _get_obs_dims(self) -> tuple[int, int]:
+    """Return (actor_obs_dim, privileged_obs_dim)."""
+    obs = self.env.get_observations()
+    actor_dim = obs["actor"].shape[-1] if isinstance(obs, dict) else obs.shape[-1]
+    privileged_dim = obs["critic"].shape[-1] if isinstance(obs, dict) else 0
+    return actor_dim, privileged_dim
+
+  # ------------------------------------------------------------------
+  # Public API
+  # ------------------------------------------------------------------
+
+  def save(self, path: str, infos=None) -> None:
+    super().save(path, infos)
+    if self._teacher_encoder is not None:
+      enc_path = str(Path(path).parent / "teacher_encoder.pt")
+      torch.save(self._teacher_encoder.state_dict(), enc_path)
+
+  def load(
+    self,
+    path: str,
+    load_cfg: dict | None = None,
+    strict: bool = True,
+    map_location: str | None = None,
+  ) -> dict:
+    try:
+      infos = super().load(
+        path, load_cfg=load_cfg, strict=strict, map_location=map_location
+      )
+    except RuntimeError as exc:
+      message = str(exc)
+      if "teacher_encoder" in message and "size mismatch" in message:
+        obs = self.env.get_observations()
+        privileged_dim = obs["privileged"].shape[-1] if isinstance(obs, dict) else 0
+        raise RuntimeError(
+          "RMA teacher checkpoint is incompatible with the current privileged "
+          f"observation shape ({privileged_dim} dims). This usually means the "
+          "checkpoint was trained before the JC05P privileged observation was "
+          "changed from the old 216-dim height-scan layout to the IsaacLab-style "
+          "60-dim extrinsics layout. Retrain the teacher with the current config, "
+          "or use the old config when playing that old checkpoint."
+        ) from exc
+      raise
+    self._teacher_encoder = getattr(self.alg._raw_actor, "teacher_encoder", None)
+    return infos
+
+
+# ---------------------------------------------------------------------------
+# Step 2: Student imitation runner
+# ---------------------------------------------------------------------------
+
+
+class RmaStudentImitationRunner:
+  """Supervised imitation runner for RMA Step 2 student training.
+
+  Loads a frozen teacher encoder from a Step-1 checkpoint and trains a
+  ``StudentLatentAdapter`` that maps actor observations to the teacher latent
+  space using MSE loss.
+
+  Parameters
+  ----------
+  env:
+      Vectorised environment (rsl_rl ``VecEnv`` interface).
+  train_cfg:
+      Training configuration dict.  The following keys are recognised:
+
+      ``rma_latent_dim`` (int, default 32)
+          Latent dimensionality shared between teacher encoder and adapter.
+      ``rma_student_lr`` (float, default 1e-3)
+          Learning rate for the student adapter.
+      ``rma_student_hidden_dims`` (list[int], default [256, 128])
+          Hidden layer sizes for the student adapter MLP.
+      ``rma_teacher_encoder_path`` (str or None)
+          Explicit path to ``teacher_encoder.pt``.  If *None* the runner
+          looks for ``teacher_encoder.pt`` in the same directory as
+          ``teacher_checkpoint``.
+      ``num_steps_per_env`` (int, default 24)
+          Rollout horizon used to collect each training batch.
+  log_dir:
+      Directory used for checkpoints and logging.
+  device:
+      Torch device string, e.g. ``"cuda:0"``.
+  teacher_checkpoint:
+      Path to the Step-1 policy checkpoint (``model_XXXX.pt``).
+  """
+
+  def __init__(
+    self,
+    env: VecEnv,
+    train_cfg: dict,
+    log_dir: str | None = None,
+    device: str = "cpu",
+    teacher_checkpoint: str | None = None,
+  ) -> None:
+    self.env = env
+    self.cfg = train_cfg
+    self.device = device
+    self.log_dir = log_dir
+    self.current_learning_iteration: int = 0
+
+    latent_dim: int = train_cfg.get("rma_latent_dim", 32)
+    student_lr: float = train_cfg.get("rma_student_lr", 1e-3)
+    student_hidden: tuple[int, ...] = tuple(
+      train_cfg.get("rma_student_hidden_dims", [256, 128])
+    )
+
+    # Determine observation dimensions from the environment.
+    obs = self.env.get_observations()
+    if isinstance(obs, dict):
+      actor_dim: int = obs["actor"].shape[-1]
+      priv_key = "privileged" if "privileged" in obs else "critic"
+      privileged_dim: int = obs[priv_key].shape[-1]
+    else:
+      actor_dim = obs.shape[-1]
+      privileged_dim = actor_dim
+
+    # Build teacher encoder (frozen) and student adapter (trainable).
+    self.teacher_encoder = TeacherEncoderMLP(
+      privileged_obs_dim=privileged_dim,
+      latent_dim=latent_dim,
+    ).to(device)
+    self.student_adapter = StudentLatentAdapter(
+      actor_obs_dim=actor_dim,
+      latent_dim=latent_dim,
+      hidden_dims=student_hidden,
+    ).to(device)
+
+    # Load teacher encoder weights if a checkpoint is provided.
+    if teacher_checkpoint is not None:
+      enc_path = str(
+        train_cfg.get("rma_teacher_encoder_path")
+        or Path(teacher_checkpoint).parent / "teacher_encoder.pt"
+      )
+      if os.path.exists(enc_path):
+        self.teacher_encoder.load_state_dict(
+          torch.load(enc_path, map_location=device, weights_only=True)
+        )
+        print(f"[RmaStudentImitationRunner] Loaded teacher encoder: {enc_path}")
+      else:
+        print(
+          f"[RmaStudentImitationRunner] WARNING: teacher encoder not "
+          f"found at {enc_path}. Training from random init."
+        )
+
+    # Freeze teacher encoder.
+    self.teacher_encoder.eval()
+    for p in self.teacher_encoder.parameters():
+      p.requires_grad_(False)
+
+    self.optimizer: optim.Optimizer = optim.Adam(
+      self.student_adapter.parameters(), lr=student_lr
+    )
+
+  # ------------------------------------------------------------------
+  # Learning loop
+  # ------------------------------------------------------------------
+
+  def learn(
+    self,
+    num_learning_iterations: int,
+    save_interval: int = 500,
+  ) -> None:
+    """Run the supervised imitation loop.
+
+    Parameters
+    ----------
+    num_learning_iterations:
+        Number of gradient update steps to perform.
+    save_interval:
+        Save a checkpoint every ``save_interval`` steps.
+    """
+    num_steps: int = self.cfg.get("num_steps_per_env", 24)
+    loss_fn = nn.MSELoss()
+
+    start_it = self.current_learning_iteration
+    total_it = start_it + num_learning_iterations
+
+    obs = self.env.get_observations()
+    if not isinstance(obs, dict):
+      raise RuntimeError(
+        "RmaStudentImitationRunner requires a multi-group observation "
+        "dict with at least 'actor' and 'privileged'/'critic' keys."
+      )
+
+    log_interval = max(num_learning_iterations // 20, 1)
+
+    for it in range(start_it, total_it):
+      # ---- collect a batch of observations ----------------------------
+      actor_obs_list: list[torch.Tensor] = []
+      privileged_obs_list: list[torch.Tensor] = []
+
+      with torch.inference_mode():
+        for _ in range(num_steps):
+          n_envs = self.env.num_envs
+          actions = torch.zeros(n_envs, self.env.num_actions, device=self.env.device)
+          obs, _rewards, _dones, _extras = self.env.step(actions)
+          actor_obs_list.append(obs["actor"].to(self.device))
+          priv_key = "privileged" if "privileged" in obs else "critic"
+          privileged_obs_list.append(obs[priv_key].to(self.device))
+
+      actor_obs = torch.cat(actor_obs_list, dim=0)
+      privileged_obs = torch.cat(privileged_obs_list, dim=0)
+
+      # ---- supervised step --------------------------------------------
+      self.student_adapter.train()
+      with torch.no_grad():
+        target_latent = self.teacher_encoder(privileged_obs)
+
+      pred_latent = self.student_adapter(actor_obs)
+      loss = loss_fn(pred_latent, target_latent)
+
+      self.optimizer.zero_grad()
+      loss.backward()
+      self.optimizer.step()
+
+      self.current_learning_iteration = it
+
+      # ---- logging / checkpointing ------------------------------------
+      if (it + 1) % log_interval == 0:
+        print(
+          f"[RmaStudent] iter {it + 1}/{total_it}  imitation_loss={loss.item():.6f}"
+        )
+
+      if self.log_dir is not None and (it + 1) % save_interval == 0:
+        self.save(os.path.join(self.log_dir, f"student_{it + 1}.pt"))
+
+    # Final save.
+    if self.log_dir is not None:
+      self.save(
+        os.path.join(
+          self.log_dir,
+          f"student_{self.current_learning_iteration}.pt",
+        )
+      )
+
+  # ------------------------------------------------------------------
+  # Checkpoint helpers
+  # ------------------------------------------------------------------
+
+  def save(self, path: str) -> None:
+    """Save student adapter weights."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    torch.save(self.student_adapter.state_dict(), path)
+    print(f"[RmaStudentImitationRunner] Saved student adapter: {path}")
+
+  def load(self, path: str) -> None:
+    """Load student adapter weights."""
+    self.student_adapter.load_state_dict(
+      torch.load(path, map_location=self.device, weights_only=True)
+    )
+    print(f"[RmaStudentImitationRunner] Loaded student adapter: {path}")

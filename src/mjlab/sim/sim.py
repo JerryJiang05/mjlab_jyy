@@ -327,20 +327,23 @@ class Simulation:
     self.reset_graph = None
     self.sense_graph = None
     if self.use_cuda_graph:
-      with _suspend_gc(), wp.ScopedDevice(self.wp_device):
-        with wp.ScopedCapture() as capture:
-          mjwarp.step(self.wp_model, self.wp_data)
-        self.step_graph = capture.graph
-        with wp.ScopedCapture() as capture:
-          mjwarp.forward(self.wp_model, self.wp_data)
-        self.forward_graph = capture.graph
-        with wp.ScopedCapture() as capture:
-          mjwarp.reset_data(self.wp_model, self.wp_data, reset=self._reset_mask_wp)
-        self.reset_graph = capture.graph
-        if self._sensor_context is not None:
+      try:
+        with _suspend_gc(), wp.ScopedDevice(self.wp_device):
           with wp.ScopedCapture() as capture:
-            self._sense_kernel()
-          self.sense_graph = capture.graph
+            mjwarp.step(self.wp_model, self.wp_data)
+          self.step_graph = capture.graph
+          with wp.ScopedCapture() as capture:
+            mjwarp.forward(self.wp_model, self.wp_data)
+          self.forward_graph = capture.graph
+          with wp.ScopedCapture() as capture:
+            mjwarp.reset_data(self.wp_model, self.wp_data, reset=self._reset_mask_wp)
+          self.reset_graph = capture.graph
+          if self._sensor_context is not None:
+            with wp.ScopedCapture() as capture:
+              self._sense_kernel()
+            self.sense_graph = capture.graph
+      except RuntimeError as err:
+        self._disable_cuda_graph_after_failure(err)
 
   # Properties.
 
@@ -449,7 +452,11 @@ class Simulation:
   def forward(self) -> None:
     with wp.ScopedDevice(self.wp_device):
       if self.use_cuda_graph and self.forward_graph is not None:
-        wp.capture_launch(self.forward_graph)
+        try:
+          wp.capture_launch(self.forward_graph)
+        except RuntimeError as err:
+          self._disable_cuda_graph_after_failure(err)
+          mjwarp.forward(self.wp_model, self.wp_data)
       else:
         mjwarp.forward(self.wp_model, self.wp_data)
 
@@ -457,7 +464,11 @@ class Simulation:
     with wp.ScopedDevice(self.wp_device):
       with self.nan_guard.watch(self.data):
         if self.use_cuda_graph and self.step_graph is not None:
-          wp.capture_launch(self.step_graph)
+          try:
+            wp.capture_launch(self.step_graph)
+          except RuntimeError as err:
+            self._disable_cuda_graph_after_failure(err)
+            mjwarp.step(self.wp_model, self.wp_data)
         else:
           mjwarp.step(self.wp_model, self.wp_data)
 
@@ -470,7 +481,11 @@ class Simulation:
         self._reset_mask[env_ids] = True
 
       if self.use_cuda_graph and self.reset_graph is not None:
-        wp.capture_launch(self.reset_graph)
+        try:
+          wp.capture_launch(self.reset_graph)
+        except RuntimeError as err:
+          self._disable_cuda_graph_after_failure(err)
+          mjwarp.reset_data(self.wp_model, self.wp_data, reset=self._reset_mask_wp)
       else:
         mjwarp.reset_data(self.wp_model, self.wp_data, reset=self._reset_mask_wp)
 
@@ -498,7 +513,11 @@ class Simulation:
 
     with wp.ScopedDevice(self.wp_device):
       if self.use_cuda_graph and self.sense_graph is not None:
-        wp.capture_launch(self.sense_graph)
+        try:
+          wp.capture_launch(self.sense_graph)
+        except RuntimeError as err:
+          self._disable_cuda_graph_after_failure(err)
+          self._sense_kernel()
       else:
         self._sense_kernel()
 
@@ -520,6 +539,18 @@ class Simulation:
 
     for sensor in ctx.raycast_sensors:
       sensor.raycast_kernel(rc=rc)
+
+  def _disable_cuda_graph_after_failure(self, err: RuntimeError) -> None:
+    """Disable CUDA graphs when capture/replay cannot allocate graph resources."""
+    self.use_cuda_graph = False
+    self.step_graph = None
+    self.forward_graph = None
+    self.reset_graph = None
+    self.sense_graph = None
+    print(
+      "[WARNING] CUDA Graphs disabled after capture/replay failure; "
+      f"falling back to uncaptured simulation kernels. Original error: {err}"
+    )
 
   def _should_use_cuda_graph(self) -> bool:
     """Determine if CUDA graphs can be used based on device and driver version."""

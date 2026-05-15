@@ -24,23 +24,29 @@ if TYPE_CHECKING:
 _DEFAULT_ASSET_CFG = SceneEntityCfg("robot")
 
 
+def _command_magnitude(
+  env: ManagerBasedRlEnv,
+  command_name: str,
+) -> torch.Tensor:
+  command = env.command_manager.get_command(command_name)
+  assert command is not None, f"Command '{command_name}' not found."
+  linear_norm = torch.norm(command[:, :2], dim=1)
+  angular_norm = torch.abs(command[:, 2])
+  return linear_norm + angular_norm
+
+
 def track_linear_velocity(
   env: ManagerBasedRlEnv,
   std: float,
   command_name: str,
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-  """Reward for tracking the commanded base linear velocity.
-
-  The commanded z velocity is assumed to be zero.
-  """
+  """Reward for tracking commanded base xy linear velocity."""
   asset: Entity = env.scene[asset_cfg.name]
   command = env.command_manager.get_command(command_name)
   assert command is not None, f"Command '{command_name}' not found."
   actual = asset.data.root_link_lin_vel_b
-  xy_error = torch.sum(torch.square(command[:, :2] - actual[:, :2]), dim=1)
-  z_error = torch.square(actual[:, 2])
-  lin_vel_error = xy_error + z_error
+  lin_vel_error = torch.sum(torch.square(command[:, :2] - actual[:, :2]), dim=1)
   return torch.exp(-lin_vel_error / std**2)
 
 
@@ -50,18 +56,258 @@ def track_angular_velocity(
   command_name: str,
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-  """Reward heading error for heading-controlled envs, angular velocity for others.
-
-  The commanded xy angular velocities are assumed to be zero.
-  """
+  """Reward for tracking commanded yaw angular velocity."""
   asset: Entity = env.scene[asset_cfg.name]
   command = env.command_manager.get_command(command_name)
   assert command is not None, f"Command '{command_name}' not found."
   actual = asset.data.root_link_ang_vel_b
-  z_error = torch.square(command[:, 2] - actual[:, 2])
-  xy_error = torch.sum(torch.square(actual[:, :2]), dim=1)
-  ang_vel_error = z_error + xy_error
+  ang_vel_error = torch.square(command[:, 2] - actual[:, 2])
   return torch.exp(-ang_vel_error / std**2)
+
+
+def lin_vel_z_l2(
+  env: ManagerBasedRlEnv,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Penalize base linear velocity along z-axis."""
+  asset: Entity = env.scene[asset_cfg.name]
+  return torch.square(asset.data.root_link_lin_vel_b[:, 2])
+
+
+def ang_vel_xy_l2(
+  env: ManagerBasedRlEnv,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Penalize base angular velocity in roll/pitch axes."""
+  asset: Entity = env.scene[asset_cfg.name]
+  return torch.sum(torch.square(asset.data.root_link_ang_vel_b[:, :2]), dim=1)
+
+
+def base_height_l2(
+  env: ManagerBasedRlEnv,
+  target_height: float,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Penalize squared error between base height and target."""
+  asset: Entity = env.scene[asset_cfg.name]
+  if asset_cfg.body_ids:
+    body_pos = asset.data.body_link_pos_w[:, asset_cfg.body_ids, :].squeeze(1)
+    height = body_pos[:, 2]
+  else:
+    height = asset.data.root_link_pos_w[:, 2]
+  return torch.square(height - target_height)
+
+
+def joint_power(
+  env: ManagerBasedRlEnv,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Penalize absolute joint mechanical power."""
+  asset: Entity = env.scene[asset_cfg.name]
+  # Use joint-space actuator generalized force so dimensions align with
+  # ``joint_vel`` even when actuator count differs from joint count.
+  torque = asset.data.qfrc_actuator[:, asset_cfg.joint_ids]
+  joint_vel = asset.data.joint_vel[:, asset_cfg.joint_ids]
+  return torch.sum(torch.abs(torque * joint_vel), dim=1)
+
+
+def joint_pos_penalty(
+  env: ManagerBasedRlEnv,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+  command_name: str | None = None,
+  velocity_threshold: float = 0.5,
+  command_threshold: float = 0.1,
+  stand_still_scale: float = 5.0,
+) -> torch.Tensor:
+  """Penalize absolute joint deviation from defaults.
+
+  When command magnitude is below ``command_threshold``, an additional
+  ``stand_still_scale`` multiplier is applied if speed is also below
+  ``velocity_threshold``.
+  """
+  asset: Entity = env.scene[asset_cfg.name]
+  default_joint_pos = asset.data.default_joint_pos
+  assert default_joint_pos is not None
+  current = asset.data.joint_pos[:, asset_cfg.joint_ids]
+  target = default_joint_pos[:, asset_cfg.joint_ids]
+  penalty = torch.sum(torch.abs(current - target), dim=1)
+
+  if command_name is None:
+    return penalty
+
+  total_command = _command_magnitude(env, command_name)
+  low_cmd = total_command < command_threshold
+  very_low_cmd = total_command < velocity_threshold
+  scale = torch.where(low_cmd & very_low_cmd, stand_still_scale, 1.0)
+  return penalty * scale
+
+
+class joint_mirror:
+  """Penalize left-right asymmetry on configured mirrored joint pairs."""
+
+  def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRlEnv):
+    asset_cfg: SceneEntityCfg = cfg.params.get("asset_cfg", _DEFAULT_ASSET_CFG)
+    mirror_joints: list[tuple[str, str, int]] = cfg.params["mirror_joints"]
+    asset: Entity = env.scene[asset_cfg.name]
+
+    lhs_ids: list[int] = []
+    rhs_ids: list[int] = []
+    signs: list[float] = []
+    for lhs_name, rhs_name, sign in mirror_joints:
+      lhs_id, _ = asset.find_joints(lhs_name)
+      rhs_id, _ = asset.find_joints(rhs_name)
+      lhs_ids.append(lhs_id[0])
+      rhs_ids.append(rhs_id[0])
+      signs.append(float(sign))
+
+    self._lhs_ids = torch.tensor(lhs_ids, device=env.device, dtype=torch.long)
+    self._rhs_ids = torch.tensor(rhs_ids, device=env.device, dtype=torch.long)
+    self._signs = torch.tensor(signs, device=env.device, dtype=torch.float32)
+
+  def __call__(
+    self,
+    env: ManagerBasedRlEnv,
+    mirror_joints,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+  ) -> torch.Tensor:
+    del mirror_joints  # Resolved during initialization.
+    asset: Entity = env.scene[asset_cfg.name]
+    lhs = asset.data.joint_pos[:, self._lhs_ids]
+    rhs = asset.data.joint_pos[:, self._rhs_ids]
+    error = lhs - self._signs * rhs
+    return torch.mean(torch.square(error), dim=1)
+
+
+def stand_still(
+  env: ManagerBasedRlEnv,
+  command_name: str,
+  command_threshold: float,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Penalize joint deviation from default when command is near zero."""
+  asset: Entity = env.scene[asset_cfg.name]
+  default_joint_pos = asset.data.default_joint_pos
+  assert default_joint_pos is not None
+
+  current = asset.data.joint_pos[:, asset_cfg.joint_ids]
+  target = default_joint_pos[:, asset_cfg.joint_ids]
+  deviation = torch.sum(torch.abs(current - target), dim=1)
+
+  total_command = _command_magnitude(env, command_name)
+  is_standing = (total_command < command_threshold).float()
+  return deviation * is_standing
+
+
+def undesired_contacts(
+  env: ManagerBasedRlEnv,
+  sensor_name: str,
+  threshold: float = 1.0,
+) -> torch.Tensor:
+  """Penalize non-foot contact events above a force threshold."""
+  sensor: ContactSensor = env.scene[sensor_name]
+  force = sensor.data.force
+  if force is not None:
+    force_mag = torch.norm(force, dim=-1)
+    return torch.sum((force_mag > threshold).float(), dim=1)
+  found = sensor.data.found
+  assert found is not None
+  return torch.sum((found > 0).float(), dim=1)
+
+
+def contact_forces(
+  env: ManagerBasedRlEnv,
+  sensor_name: str,
+  threshold: float = 100.0,
+) -> torch.Tensor:
+  """Penalize foot contact force magnitude above threshold."""
+  sensor: ContactSensor = env.scene[sensor_name]
+  force = sensor.data.force
+  assert force is not None
+  force_mag = torch.norm(force, dim=-1)
+  return torch.sum(torch.clamp(force_mag - threshold, min=0.0), dim=1)
+
+
+def feet_contact_without_cmd(
+  env: ManagerBasedRlEnv,
+  sensor_name: str,
+  command_name: str,
+  command_threshold: float,
+) -> torch.Tensor:
+  """Reward foot contacts only when commanded speed is near zero."""
+  sensor: ContactSensor = env.scene[sensor_name]
+  found = sensor.data.found
+  assert found is not None
+  in_contact = torch.sum((found > 0).float(), dim=1)
+  total_command = _command_magnitude(env, command_name)
+  standing = (total_command < command_threshold).float()
+  return in_contact * standing
+
+
+class feet_gait:
+  """Reward synchronized contact state for configured foot pairs."""
+
+  def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRlEnv):
+    sensor_name: str = cfg.params["sensor_name"]
+    pair_names: list[tuple[str, str]] = cfg.params["synced_feet_pair_names"]
+    sensor: ContactSensor = env.scene[sensor_name]
+    primary_names = sensor.primary_names
+
+    pair_indices: list[tuple[int, int]] = []
+    for lhs_name, rhs_name in pair_names:
+      lhs_idx = primary_names.index(lhs_name)
+      rhs_idx = primary_names.index(rhs_name)
+      pair_indices.append((lhs_idx, rhs_idx))
+    self._pair_indices = pair_indices
+
+  def __call__(
+    self,
+    env: ManagerBasedRlEnv,
+    sensor_name: str,
+    synced_feet_pair_names,
+  ) -> torch.Tensor:
+    del synced_feet_pair_names  # Resolved during initialization.
+    sensor: ContactSensor = env.scene[sensor_name]
+    found = sensor.data.found
+    assert found is not None
+    in_contact = (found > 0).float()
+
+    reward = torch.zeros((env.num_envs,), device=env.device)
+    for lhs_idx, rhs_idx in self._pair_indices:
+      reward += 1.0 - torch.abs(in_contact[:, lhs_idx] - in_contact[:, rhs_idx])
+    return reward / max(len(self._pair_indices), 1)
+
+
+def feet_air_time_variance(
+  env: ManagerBasedRlEnv,
+  sensor_name: str,
+) -> torch.Tensor:
+  """Penalize uneven foot air-time across legs."""
+  sensor: ContactSensor = env.scene[sensor_name]
+  current_air_time = sensor.data.current_air_time
+  assert current_air_time is not None
+  return torch.var(current_air_time, dim=1, unbiased=False)
+
+
+def feet_height(
+  env: ManagerBasedRlEnv,
+  sensor_name: str,
+  target_height: float,
+  command_name: str | None = None,
+  command_threshold: float = 0.1,
+) -> torch.Tensor:
+  """Penalize deviation from target foot height above terrain."""
+  sensor = env.scene[sensor_name]
+  assert isinstance(sensor, TerrainHeightSensor), (
+    f"feet_height requires a TerrainHeightSensor, got {type(sensor).__name__}"
+  )
+  error = torch.square(sensor.data.heights - target_height)
+  cost = torch.mean(error, dim=1)
+  if command_name is None:
+    return cost
+
+  total_command = _command_magnitude(env, command_name)
+  active = (total_command > command_threshold).float()
+  return cost * active
 
 
 class upright:
@@ -235,6 +481,36 @@ def feet_air_time(
       total_command = linear_norm + angular_norm
       scale = (total_command > command_threshold).float()
       reward *= scale
+  return reward
+
+
+def feet_air_time_on_contact(
+  env: ManagerBasedRlEnv,
+  sensor_name: str,
+  command_name: str,
+  threshold: float,
+  command_threshold: float = 0.1,
+) -> torch.Tensor:
+  """Reward step air time on first foot contact, matching IsaacLab JC05P."""
+  sensor: ContactSensor = env.scene[sensor_name]
+  sensor_data = sensor.data
+  last_air_time = sensor_data.last_air_time
+  assert last_air_time is not None
+  first_contact = sensor.compute_first_contact(env.step_dt)
+  reward = torch.sum((last_air_time - threshold) * first_contact.float(), dim=1)
+
+  command = env.command_manager.get_command(command_name)
+  assert command is not None
+  reward *= (torch.linalg.norm(command, dim=1) > command_threshold).float()
+
+  current_air_time = sensor_data.current_air_time
+  assert current_air_time is not None
+  in_air = current_air_time > 0
+  num_in_air = torch.sum(in_air.float())
+  mean_air_time = torch.sum(current_air_time * in_air.float()) / torch.clamp(
+    num_in_air, min=1
+  )
+  env.extras["log"]["Metrics/air_time_mean"] = mean_air_time
   return reward
 
 

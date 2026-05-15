@@ -64,6 +64,16 @@ class MjlabOnPolicyRunner(OnPolicyRunner):
     filename = f"{export_dir.name}.onnx"
     return export_dir, filename, export_dir / filename
 
+  @staticmethod
+  def _drop_unexpected_normalizer_keys(
+    loaded_state_dict: dict[str, torch.Tensor],
+    target_state_dict: dict[str, torch.Tensor],
+  ) -> None:
+    """Drop observation normalizer keys when loading into an unnormalized model."""
+    for key in tuple(loaded_state_dict):
+      if "obs_normalizer." in key and key not in target_state_dict:
+        loaded_state_dict.pop(key)
+
   def save(self, path: str, infos=None) -> None:
     """Save checkpoint.
 
@@ -130,6 +140,10 @@ class MjlabOnPolicyRunner(OnPolicyRunner):
       actor_sd["distribution.std_param"] = actor_sd.pop("std")
     if "log_std" in actor_sd:
       actor_sd["distribution.log_std_param"] = actor_sd.pop("log_std")
+
+    self._drop_unexpected_normalizer_keys(actor_sd, self.alg._raw_actor.state_dict())
+    critic_sd = loaded_dict.get("critic_state_dict", {})
+    self._drop_unexpected_normalizer_keys(critic_sd, self.alg._raw_critic.state_dict())
 
     load_iteration = self.alg.load(loaded_dict, load_cfg, strict)
     if load_iteration:

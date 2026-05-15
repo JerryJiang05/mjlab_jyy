@@ -8,6 +8,15 @@ Upcoming version (not yet released)
 Added
 ^^^^^
 
+- Added a full IsaacLab-aligned JC05P reward profile in
+  ``src/mjlab/tasks/velocity/config/jc05p/env_cfgs.py`` and supporting
+  reward terms in ``src/mjlab/tasks/velocity/mdp/rewards.py`` so mjlab can
+  mirror the IsaacLab ``more_gait_reward`` structure term-for-term.
+
+- Added a reusable quadruped velocity environment template under
+  ``src/mjlab/tasks/velocity/config/quadruped/`` so new four-legged robot
+  tasks can be configured by supplying the robot asset, root body, foot
+  geometry names, and foot sites.
 - Added ``--log-root`` CLI option to ``train``, ``play``, and ``evaluate``
   scripts for choosing where training logs are stored. Defaults to
   ``logs/rsl_rl`` (unchanged behavior). Useful for directing outputs to a
@@ -79,6 +88,11 @@ Changed
 
 Fixed
 ^^^^^
+
+- Reduced JC05P velocity task collision-memory pressure by lowering default
+  CCD/contact limits and made ``scripts/train_jc05p_teacher.py`` inject a
+  conservative default ``--env.scene.num_envs 2048`` when unspecified,
+  which mitigates CUDA OOM during Warp collision setup on common GPUs.
 
 - Fixed ``apply_body_impulse`` firing an impulse on the very first step (and
   the first step after every reset) instead of starting with a cooldown as
