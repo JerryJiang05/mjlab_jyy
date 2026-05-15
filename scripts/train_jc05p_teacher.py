@@ -18,14 +18,14 @@ Usage::
         Mjlab-Velocity-Rough-JC05P-RMA \\
         --agent.max-iterations 10000
 
-  By default this wrapper sets ``--env.scene.num_envs 2048`` for safer GPU memory
+  By default this wrapper sets ``--env.scene.num_envs 512`` for safer GPU memory
   usage. Override it explicitly to use a different value.
 """
 
 import sys
 
 _DEFAULT_TASK = "Mjlab-Velocity-Rough-JC05P-RMA"
-_DEFAULT_NUM_ENVS = "2048"
+_DEFAULT_NUM_ENVS = "512"
 
 
 def _maybe_inject_task() -> None:
