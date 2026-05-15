@@ -103,9 +103,13 @@ class adaptive_terrain_particles:
     self.device = env.device
     self.num_rows, self.num_cols = terrain.terrain_origins.shape[:2]
     self.terrain_names = list(terrain_generator.sub_terrains.keys())
-    self.traversability = torch.full(
-      (self.num_rows, self.num_cols), 0.7, device=self.device
-    )
+    level_prior = torch.linspace(
+      0.85,
+      0.35,
+      self.num_rows,
+      device=self.device,
+    ).unsqueeze(1)
+    self.traversability = level_prior.expand(self.num_rows, self.num_cols).clone()
     self.visit_counts = torch.zeros((self.num_rows, self.num_cols), device=self.device)
     self.success_counts = torch.zeros(
       (self.num_rows, self.num_cols), device=self.device

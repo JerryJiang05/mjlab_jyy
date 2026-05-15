@@ -194,18 +194,18 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.rewards["track_ang_vel_z_exp"].weight = 1.5
   cfg.rewards["track_ang_vel_z_exp"].params["std"] = 0.5
 
-  cfg.rewards["lin_vel_z_l2"] = RewardTermCfg(func=mdp.lin_vel_z_l2, weight=-2.0)
+  cfg.rewards["lin_vel_z_l2"] = RewardTermCfg(func=mdp.lin_vel_z_l2, weight=-0.5)
   cfg.rewards["ang_vel_xy_l2"] = RewardTermCfg(func=mdp.ang_vel_xy_l2, weight=-0.05)
   cfg.rewards["flat_orientation_l2"] = RewardTermCfg(
     func=envs_mdp.flat_orientation_l2,
     weight=-2.5,
   )
   cfg.rewards["base_height_l2"] = RewardTermCfg(
-    func=mdp.base_height_l2,
+    func=mdp.base_height_above_terrain_l2,
     weight=-0.5,
     params={
       "target_height": 0.60,
-      "asset_cfg": SceneEntityCfg("robot", body_names=("base_link",)),
+      "sensor_name": "terrain_scan",
     },
   )
 

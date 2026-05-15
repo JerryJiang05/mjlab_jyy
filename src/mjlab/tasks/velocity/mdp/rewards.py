@@ -8,7 +8,7 @@ import torch
 from mjlab.entity import Entity
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
-from mjlab.sensor import BuiltinSensor, ContactSensor
+from mjlab.sensor import BuiltinSensor, ContactSensor, RayCastSensor
 from mjlab.sensor.terrain_height_sensor import TerrainHeightSensor
 from mjlab.tasks.velocity.mdp.terrain_utils import terrain_normal_from_sensors
 from mjlab.utils.lab_api.math import quat_apply, quat_apply_inverse
@@ -95,6 +95,26 @@ def base_height_l2(
     height = body_pos[:, 2]
   else:
     height = asset.data.root_link_pos_w[:, 2]
+  return torch.square(height - target_height)
+
+
+def base_height_above_terrain_l2(
+  env: ManagerBasedRlEnv,
+  target_height: float,
+  sensor_name: str,
+) -> torch.Tensor:
+  """Penalize squared base height error relative to scanned terrain height."""
+  sensor: RayCastSensor = env.scene[sensor_name]
+  data = sensor.data
+  frame_z = data.frame_pos_w[:, :, 2:3]
+  hit_z = data.hit_pos_w[..., 2].view(
+    data.distances.shape[0], sensor.num_frames, sensor.num_rays_per_frame
+  )
+  heights = (frame_z - hit_z).view(data.distances.shape[0], -1)
+  valid = data.distances >= 0
+  heights = torch.where(valid, heights, torch.zeros_like(heights))
+  counts = valid.float().sum(dim=1).clamp(min=1.0)
+  height = heights.sum(dim=1) / counts
   return torch.square(height - target_height)
 
 
