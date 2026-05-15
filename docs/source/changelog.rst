@@ -13,6 +13,12 @@ Added
   reward terms in ``src/mjlab/tasks/velocity/mdp/rewards.py`` so mjlab can
   mirror the IsaacLab ``more_gait_reward`` structure term-for-term.
 
+- Added an adaptive terrain-particle curriculum for JC05P rough velocity
+  training. The curriculum tracks per-terrain traversability from episode
+  projected speed, samples terrain particles whose traversability falls near
+  the target challenge band, and performs local random-walk difficulty
+  transitions without rebuilding MuJoCo terrain meshes during training.
+
 - Added a reusable quadruped velocity environment template under
   ``src/mjlab/tasks/velocity/config/quadruped/`` so new four-legged robot
   tasks can be configured by supplying the robot asset, root body, foot

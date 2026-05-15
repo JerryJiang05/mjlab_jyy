@@ -105,6 +105,26 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     twist_cmd.rel_standing_envs = 0.0
 
   cfg.curriculum.pop("command_vel", None)
+  if (
+    cfg.scene.terrain is not None
+    and cfg.scene.terrain.terrain_generator is not None
+    and "terrain_levels" in cfg.curriculum
+  ):
+    cfg.curriculum["adaptive_terrain"] = cfg.curriculum.pop("terrain_levels")
+    cfg.curriculum["adaptive_terrain"].func = mdp.adaptive_terrain_particles
+    cfg.curriculum["adaptive_terrain"].params = {
+      "command_name": "twist",
+      "traversability_min": 0.5,
+      "traversability_max": 0.9,
+      "speed_threshold": 0.2,
+      "command_threshold": 0.05,
+      "transition_prob": 0.8,
+      "replay_prob": 0.05,
+      "ema_alpha": 0.05,
+      "weight_sigma": 0.2,
+      "min_sample_level": 0,
+      "max_sample_level": 9,
+    }
 
   # Match the IsaacLab JC05P default baseline: no startup domain randomization
   # unless a specific DR profile is intentionally added later.
@@ -386,6 +406,7 @@ def jc05p_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.scene.terrain.terrain_type = "plane"
   cfg.scene.terrain.terrain_generator = None
   cfg.curriculum.pop("terrain_levels", None)
+  cfg.curriculum.pop("adaptive_terrain", None)
   cfg.terminations.pop("out_of_terrain_bounds", None)
 
   return cfg

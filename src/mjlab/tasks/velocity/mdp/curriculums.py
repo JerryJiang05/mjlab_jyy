@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, TypedDict, cast
 
 import torch
 
 from mjlab.entity import Entity
+from mjlab.managers.curriculum_manager import CurriculumTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from .velocity_command import UniformVelocityCommandCfg
@@ -78,6 +80,212 @@ def terrain_levels_vel(
         result[name] = torch.mean(levels[mask])
 
   return result
+
+
+class adaptive_terrain_particles:
+  """Particle-filter terrain curriculum for fixed generated terrain grids.
+
+  The paper-style particle is represented by a discrete generated terrain patch:
+  ``(terrain_type, terrain_level)``. Traversability is estimated from the previous
+  episode's projected velocity along the commanded xy direction. New terrain
+  assignments are sampled from particles whose traversability lies near the target
+  interval, then optionally perturbed by a local random walk in difficulty.
+  """
+
+  def __init__(self, cfg: CurriculumTermCfg, env: ManagerBasedRlEnv):
+    terrain = env.scene.terrain
+    if terrain is None or terrain.terrain_origins is None:
+      raise ValueError("adaptive_terrain_particles requires generated terrain.")
+    terrain_generator = terrain.cfg.terrain_generator
+    if terrain_generator is None:
+      raise ValueError("adaptive_terrain_particles requires a terrain generator.")
+
+    self.device = env.device
+    self.num_rows, self.num_cols = terrain.terrain_origins.shape[:2]
+    self.terrain_names = list(terrain_generator.sub_terrains.keys())
+    self.traversability = torch.full(
+      (self.num_rows, self.num_cols), 0.7, device=self.device
+    )
+    self.visit_counts = torch.zeros((self.num_rows, self.num_cols), device=self.device)
+    self.success_counts = torch.zeros(
+      (self.num_rows, self.num_cols), device=self.device
+    )
+
+    params = cfg.params
+    self.traversability_min = float(params.get("traversability_min", 0.5))
+    self.traversability_max = float(params.get("traversability_max", 0.9))
+    self.speed_threshold = float(params.get("speed_threshold", 0.2))
+    self.command_threshold = float(params.get("command_threshold", 0.05))
+    self.transition_prob = float(params.get("transition_prob", 0.8))
+    self.replay_prob = float(params.get("replay_prob", 0.05))
+    self.ema_alpha = float(params.get("ema_alpha", 0.05))
+    self.weight_sigma = float(params.get("weight_sigma", 0.2))
+    self.min_sample_level = int(params.get("min_sample_level", 0))
+    self.max_sample_level = int(params.get("max_sample_level", self.num_rows - 1))
+    self.max_sample_level = min(self.max_sample_level, self.num_rows - 1)
+    self.min_sample_level = max(0, min(self.min_sample_level, self.max_sample_level))
+
+  def __call__(
+    self,
+    env: ManagerBasedRlEnv,
+    env_ids: torch.Tensor | slice,
+    command_name: str,
+    asset_cfg: SceneEntityCfg = _DEFAULT_SCENE_CFG,
+    **_,
+  ) -> dict[str, torch.Tensor]:
+    if isinstance(env_ids, slice):
+      env_ids = torch.arange(env.num_envs, device=env.device)[env_ids]
+    if env_ids.numel() == 0:
+      return self._log_state(env)
+
+    terrain = env.scene.terrain
+    assert terrain is not None and terrain.terrain_origins is not None
+    asset: Entity = env.scene[asset_cfg.name]
+    command = env.command_manager.get_command(command_name)
+    assert command is not None
+
+    old_levels = terrain.terrain_levels[env_ids].clone()
+    old_types = terrain.terrain_types[env_ids].clone()
+    valid = self._update_traversability(
+      env, asset, command, env_ids, old_levels, old_types
+    )
+
+    new_levels, new_types = self._sample_particles(int(env_ids.numel()))
+    terrain.terrain_levels[env_ids] = new_levels
+    terrain.terrain_types[env_ids] = new_types
+    terrain.env_origins[env_ids] = terrain.terrain_origins[new_levels, new_types]
+
+    state = self._log_state(env)
+    state["valid_episodes"] = (
+      valid.float().mean() if valid.numel() > 0 else torch.tensor(0.0)
+    )
+    state["sampled_level_mean"] = new_levels.float().mean()
+    state["sampled_level_max"] = new_levels.float().max()
+    return state
+
+  def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+    del env_ids
+
+  def _update_traversability(
+    self,
+    env: ManagerBasedRlEnv,
+    asset: Entity,
+    command: torch.Tensor,
+    env_ids: torch.Tensor,
+    old_levels: torch.Tensor,
+    old_types: torch.Tensor,
+  ) -> torch.Tensor:
+    elapsed = env.episode_length_buf[env_ids].float() * env.step_dt
+    cmd_xy = command[env_ids, :2]
+    cmd_norm = torch.linalg.norm(cmd_xy, dim=1)
+    valid = (elapsed > 0.0) & (cmd_norm > self.command_threshold)
+    if not valid.any():
+      return valid
+
+    direction = cmd_xy[valid] / cmd_norm[valid].unsqueeze(1)
+    displacement = (
+      asset.data.root_link_pos_w[env_ids[valid], :2]
+      - env.scene.env_origins[env_ids[valid], :2]
+    )
+    projected_speed = torch.sum(displacement * direction, dim=1) / elapsed[valid]
+    success = projected_speed > self.speed_threshold
+
+    levels = old_levels[valid].long()
+    types = old_types[valid].long()
+    flat_indices = levels * self.num_cols + types
+    sample = success.float()
+
+    flat_visit = self.visit_counts.flatten()
+    flat_success = self.success_counts.flatten()
+    flat_traversability = self.traversability.flatten()
+    flat_visit.index_add_(0, flat_indices, torch.ones_like(sample))
+    flat_success.index_add_(0, flat_indices, sample)
+
+    previous = flat_traversability[flat_indices]
+    updated = (1.0 - self.ema_alpha) * previous + self.ema_alpha * sample
+    flat_traversability[flat_indices] = updated
+    return valid
+
+  def _sample_particles(self, num_envs: int) -> tuple[torch.Tensor, torch.Tensor]:
+    weights = self._particle_weights().flatten()
+    if torch.sum(weights) <= 0.0:
+      weights = torch.ones_like(weights)
+    weights = weights / torch.sum(weights)
+
+    uniform_count = int(round(num_envs * self.replay_prob))
+    adaptive_count = num_envs - uniform_count
+    adaptive = torch.multinomial(weights, adaptive_count, replacement=True)
+    if uniform_count > 0:
+      replay = torch.randint(
+        0, self.num_rows * self.num_cols, (uniform_count,), device=self.device
+      )
+      selected = torch.cat((adaptive, replay), dim=0)
+    else:
+      selected = adaptive
+
+    levels = torch.div(selected, self.num_cols, rounding_mode="floor").long()
+    types = torch.remainder(selected, self.num_cols).long()
+    levels = self._transition_levels(levels, types)
+    return levels, types
+
+  def _particle_weights(self) -> torch.Tensor:
+    center = 0.5 * (self.traversability_min + self.traversability_max)
+    band_half_width = 0.5 * (self.traversability_max - self.traversability_min)
+    distance = torch.clamp(
+      torch.abs(self.traversability - center) - band_half_width, min=0.0
+    )
+    weights = torch.exp(-torch.square(distance / self.weight_sigma))
+
+    level_mask = torch.zeros_like(weights)
+    level_mask[self.min_sample_level : self.max_sample_level + 1, :] = 1.0
+    return weights * level_mask
+
+  def _transition_levels(
+    self, levels: torch.Tensor, types: torch.Tensor
+  ) -> torch.Tensor:
+    transition = torch.rand(levels.shape, device=self.device) < self.transition_prob
+    if not transition.any():
+      return levels
+
+    trav = self.traversability[levels, types]
+    random_direction = torch.where(
+      torch.rand(levels.shape, device=self.device) < 0.5,
+      torch.full_like(levels, -1),
+      torch.ones_like(levels),
+    )
+    directed = torch.where(
+      trav > self.traversability_max,
+      torch.ones_like(levels),
+      torch.where(
+        trav < self.traversability_min, torch.full_like(levels, -1), random_direction
+      ),
+    )
+    new_levels = torch.where(transition, levels + directed, levels)
+    return torch.clamp(new_levels, self.min_sample_level, self.max_sample_level)
+
+  def _log_state(self, env: ManagerBasedRlEnv) -> dict[str, torch.Tensor]:
+    weights = self._particle_weights()
+    prob = weights.flatten()
+    if torch.sum(prob) > 0:
+      prob = prob / torch.sum(prob)
+      entropy = -torch.sum(prob * torch.log(torch.clamp(prob, min=1e-8)))
+      entropy = entropy / math.log(float(prob.numel()))
+    else:
+      entropy = torch.tensor(0.0, device=env.device)
+
+    in_band = (self.traversability >= self.traversability_min) & (
+      self.traversability <= self.traversability_max
+    )
+    state: dict[str, torch.Tensor] = {
+      "traversability_mean": torch.mean(self.traversability),
+      "good_particle_frac": in_band.float().mean(),
+      "weight_entropy": entropy,
+      "visits": torch.sum(self.visit_counts),
+    }
+
+    for col, name in enumerate(self.terrain_names[: self.num_cols]):
+      state[f"{name}/traversability"] = torch.mean(self.traversability[:, col])
+    return state
 
 
 def commands_vel(
