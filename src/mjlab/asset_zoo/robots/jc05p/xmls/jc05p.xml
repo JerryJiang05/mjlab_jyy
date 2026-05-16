@@ -65,8 +65,6 @@
   <worldbody>
     <light directional="true" diffuse=".4 .4 .4" specular=".1 .1 .1" pos="0 0 5" dir="0 0 -1" castshadow="false"/>
     <light directional="true" diffuse=".6 .6 .6" specular=".2 .2 .2" pos="0 0 4" dir="0 0 -1"/>
-    <geom name="ground" type="plane" size="0 0 1" pos="0 0 0" material="groundplane" condim="3"/>
-
     <body name="base_link" pos="0 0 0">
       <freejoint/>
       <camera name="track" pos="0 -2.2 0.8" zaxis="0 -1 0.35" mode="track"/>
