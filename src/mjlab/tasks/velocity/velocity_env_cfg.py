@@ -63,7 +63,7 @@ def make_velocity_env_cfg() -> ManagerBasedRlEnvCfg:
     include_geom_groups=(0,),  # Terrain only.
     debug_vis=True,
     viz=TerrainHeightSensorCfg.VizCfg(
-      show_rays=True,
+      show_rays=False,
       hit_color=(1.0, 0.0, 1.0, 0.8),  # Magenta rays.
       hit_sphere_color=(1.0, 0.0, 1.0, 1.0),
     ),

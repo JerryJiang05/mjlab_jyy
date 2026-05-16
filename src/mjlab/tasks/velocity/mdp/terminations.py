@@ -29,6 +29,16 @@ def illegal_contact(
   return torch.any(data.found, dim=-1)
 
 
+def root_height_below_env_origin(
+  env: ManagerBasedRlEnv,
+  minimum_height: float,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+  """Terminate when the root drops too far below its terrain patch origin."""
+  asset: Entity = env.scene[asset_cfg.name]
+  return asset.data.root_link_pos_w[:, 2] - env.scene.env_origins[:, 2] < minimum_height
+
+
 def out_of_terrain_bounds(
   env: ManagerBasedRlEnv,
   margin: float = 0.3,

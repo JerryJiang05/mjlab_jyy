@@ -158,11 +158,58 @@ def base_external_disturbance(env: ManagerBasedRlEnv) -> torch.Tensor:
   return torch.cat((force_buf, push_buf), dim=-1)
 
 
+def static_env_extrinsics(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Static DR parameters for the Classic-RMA extrinsics slot."""
+  asset: Entity = env.scene["robot"]
+  values = torch.zeros(env.num_envs, 10, device=env.device)
+
+  model = env.sim.model
+  root_body_id = int(asset.indexing.root_body_id)
+
+  body_mass = getattr(model, "body_mass", None)
+  if body_mass is not None and body_mass.ndim == 2:
+    default_mass = env.sim.get_default_field("body_mass")
+    if default_mass.ndim == 2:
+      base_mass_default = default_mass[:, root_body_id]
+    else:
+      base_mass_default = default_mass[root_body_id].expand(env.num_envs)
+    base_mass_delta = body_mass[:, root_body_id] - base_mass_default
+    values[:, 0] = torch.clamp(base_mass_delta / 20.0, min=-1.0, max=1.0)
+    values[:, 1] = torch.clamp(body_mass[:, root_body_id] / 80.0, min=0.0, max=2.0)
+
+  body_ipos = getattr(model, "body_ipos", None)
+  if body_ipos is not None and body_ipos.ndim == 3:
+    default_ipos = env.sim.get_default_field("body_ipos")
+    if default_ipos.ndim == 3:
+      base_ipos_default = default_ipos[:, root_body_id]
+    else:
+      base_ipos_default = default_ipos[root_body_id].expand(env.num_envs, 3)
+    com_delta = body_ipos[:, root_body_id] - base_ipos_default
+    com_scale = torch.tensor((0.025, 0.025, 0.03), device=env.device)
+    values[:, 2:5] = torch.clamp(com_delta / com_scale, min=-1.0, max=1.0)
+
+  geom_friction = getattr(model, "geom_friction", None)
+  if geom_friction is not None and geom_friction.ndim == 3 and asset.num_geoms >= 18:
+    local_foot_geom_ids = torch.tensor((5, 9, 13, 17), device=env.device)
+    foot_geom_ids = asset.indexing.geom_ids[local_foot_geom_ids]
+    foot_mu = geom_friction[:, foot_geom_ids, 0].mean(dim=1)
+    values[:, 5] = torch.clamp((foot_mu - 0.75) / 0.45, min=-1.0, max=1.0)
+
+  encoder_bias = getattr(asset.data, "encoder_bias", None)
+  if encoder_bias is not None and encoder_bias.numel() > 0:
+    normalized = encoder_bias / 0.015
+    values[:, 6] = torch.clamp(normalized.mean(dim=1), min=-1.0, max=1.0)
+    values[:, 7] = torch.clamp(normalized.std(dim=1), min=0.0, max=2.0)
+    values[:, 8] = torch.clamp(normalized.abs().amax(dim=1), min=0.0, max=2.0)
+
+  return torch.nan_to_num(values)
+
+
 def env_extrinsics(env: ManagerBasedRlEnv, sensor_name: str) -> torch.Tensor:
   """Classic RMA privileged vector matching IsaacLab's 60-dim layout."""
   static_extrinsics = getattr(env, "extrinsics_buf", None)
   if static_extrinsics is None:
-    static_extrinsics = torch.zeros(env.num_envs, 10, device=env.device)
+    static_extrinsics = static_env_extrinsics(env)
 
   return torch.cat(
     (

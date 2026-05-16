@@ -1,16 +1,23 @@
 """JC05P velocity environment configurations."""
 
+import math
 from copy import deepcopy
 
 from mjlab.asset_zoo.robots import JC05P_ACTION_SCALE, get_jc05p_robot_cfg
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs import mdp as envs_mdp
 from mjlab.envs.mdp.actions import JointPositionActionCfg
+from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.managers.termination_manager import TerminationTermCfg
-from mjlab.sensor import ContactMatch, ContactSensorCfg
+from mjlab.sensor import (
+  ContactMatch,
+  ContactSensorCfg,
+  GridPatternCfg,
+  TerrainHeightSensorCfg,
+)
 from mjlab.tasks.velocity import mdp
 from mjlab.tasks.velocity.config.quadruped.env_cfgs import (
   make_quadruped_velocity_env_cfg,
@@ -45,6 +52,17 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.sim.contact_sensor_maxmatch = 128
   cfg.sim.nconmax = 64
   cfg.sim.njmax = 512
+
+  # Foot sites are close to the terrain contact patch. On stair edges the site can
+  # be slightly inside terrain, so start foot-height rays above the foot and still
+  # compute clearance from the physical foot-site z in TerrainHeightSensor.
+  foot_height_sensor = next(
+    s for s in (cfg.scene.sensors or ()) if s.name == "foot_height_scan"
+  )
+  assert isinstance(foot_height_sensor, TerrainHeightSensorCfg)
+  if isinstance(foot_height_sensor.pattern, GridPatternCfg):
+    foot_height_sensor.pattern.z_offset = 0.25
+    foot_height_sensor.max_distance = 1.5
 
   if cfg.scene.terrain is not None and cfg.scene.terrain.terrain_generator is not None:
     spawn_patch_cfg = FlatPatchSamplingCfg(
@@ -133,10 +151,29 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       "max_sample_level": 9,
     }
 
-  # Match the IsaacLab JC05P default baseline: no startup domain randomization
-  # unless a specific DR profile is intentionally added later.
-  for event_name in ("foot_friction", "encoder_bias", "base_com", "push_robot"):
-    cfg.events.pop(event_name, None)
+  # Domain randomization for robustness. JC05P foot geoms are unnamed in the
+  # source XML, so select them by stable per-robot geom ids.
+  foot_friction_cfg = cfg.events["foot_friction"].params["asset_cfg"]
+  foot_friction_cfg.geom_names = None
+  foot_friction_cfg.geom_ids = [5, 9, 13, 17]
+  if "push_robot" in cfg.events:
+    cfg.events["push_robot"].params["velocity_range"] = {
+      "x": (-0.25, 0.25),
+      "y": (-0.25, 0.25),
+      "z": (0.0, 0.0),
+      "roll": (0.0, 0.0),
+      "pitch": (0.0, 0.0),
+      "yaw": (-0.35, 0.35),
+    }
+  cfg.events["loaded_mass"] = EventTermCfg(
+    mode="startup",
+    func=envs_mdp.dr.body_mass,
+    params={
+      "asset_cfg": SceneEntityCfg("robot", body_names=("base_link",)),
+      "operation": "add",
+      "ranges": (0.0, 20.0),
+    },
+  )
 
   # JC05P XML exposes gyro/accelerometer sensors but no velocimeter. Use entity
   # root velocities for base velocity observations instead of built-in sensors.
@@ -413,6 +450,14 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg.terminations["illegal_contact"] = TerminationTermCfg(
     func=mdp.illegal_contact,
     params={"sensor_name": body_ground_touch.name, "force_threshold": 10.0},
+  )
+  cfg.terminations["fell_over"] = TerminationTermCfg(
+    func=envs_mdp.bad_orientation,
+    params={"limit_angle": math.radians(70.0)},
+  )
+  cfg.terminations["root_below_origin"] = TerminationTermCfg(
+    func=mdp.root_height_below_env_origin,
+    params={"minimum_height": 0.15},
   )
   cfg.terminations["nan_state"] = TerminationTermCfg(
     func=envs_mdp.nan_detection,
