@@ -17,6 +17,7 @@ Usage::
         --latent-dim 32 \\
         --lr 1e-3 \\
         --log-dir logs/rma_student/jc05p \\
+        --wandb-project jc05_mjlab \\
         --device cuda:0
 """
 
@@ -57,6 +58,15 @@ def main() -> None:
   parser.add_argument("--lr", type=float, default=1e-3)
   parser.add_argument("--save-interval", type=int, default=500)
   parser.add_argument(
+    "--logger",
+    choices=("wandb", "none"),
+    default="wandb",
+    help="Metric logger. Use 'none' to disable W&B logging.",
+  )
+  parser.add_argument("--wandb-project", type=str, default="mjlab")
+  parser.add_argument("--run-name", type=str, default="")
+  parser.add_argument("--wandb-tags", nargs="*", default=[])
+  parser.add_argument(
     "--log-dir",
     type=str,
     default=None,
@@ -92,7 +102,30 @@ def main() -> None:
 
   log_root = args.log_dir or f"logs/rma_student/{args.task}"
   run_name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+  if args.run_name:
+    run_name += f"_{args.run_name}"
   log_dir = str(Path(log_root) / run_name)
+
+  wandb_run = None
+  if args.logger == "wandb":
+    import wandb
+
+    wandb_run = wandb.init(
+      project=args.wandb_project,
+      name=run_name,
+      tags=list(args.wandb_tags),
+      dir=log_dir,
+      config={
+        "task": args.task,
+        "teacher_checkpoint": args.teacher_checkpoint,
+        "num_envs": args.num_envs,
+        "num_iterations": args.num_iterations,
+        "latent_dim": args.latent_dim,
+        "lr": args.lr,
+        "save_interval": args.save_interval,
+        "device": args.device,
+      },
+    )
 
   runner = RmaStudentImitationRunner(
     env=env_wrapped,
@@ -100,6 +133,7 @@ def main() -> None:
     log_dir=log_dir,
     device=device,
     teacher_checkpoint=args.teacher_checkpoint,
+    wandb_run=wandb_run,
   )
 
   print(
@@ -117,6 +151,8 @@ def main() -> None:
     num_learning_iterations=args.num_iterations,
     save_interval=args.save_interval,
   )
+  if wandb_run is not None:
+    wandb_run.finish()
   env.close()
 
 

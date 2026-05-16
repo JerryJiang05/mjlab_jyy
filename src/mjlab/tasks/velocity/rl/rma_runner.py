@@ -188,11 +188,13 @@ class RmaStudentImitationRunner:
     log_dir: str | None = None,
     device: str = "cpu",
     teacher_checkpoint: str | None = None,
+    wandb_run=None,
   ) -> None:
     self.env = env
     self.cfg = train_cfg
     self.device = device
     self.log_dir = log_dir
+    self.wandb_run = wandb_run
     self.current_learning_iteration: int = 0
 
     latent_dim: int = train_cfg.get("rma_latent_dim", 32)
@@ -311,6 +313,15 @@ class RmaStudentImitationRunner:
       self.optimizer.step()
 
       self.current_learning_iteration = it
+      if self.wandb_run is not None:
+        self.wandb_run.log(
+          {
+            "Student/imitation_loss": loss.item(),
+            "Student/learning_rate": self.optimizer.param_groups[0]["lr"],
+            "Student/iteration": it + 1,
+          },
+          step=it + 1,
+        )
 
       # ---- logging / checkpointing ------------------------------------
       if (it + 1) % log_interval == 0:
