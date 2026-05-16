@@ -16,6 +16,7 @@ from mjlab.tasks.velocity.config.quadruped.env_cfgs import (
   make_quadruped_velocity_env_cfg,
 )
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
+from mjlab.terrains import HfPyramidSlopedTerrainCfg
 from mjlab.terrains.terrain_generator import FlatPatchSamplingCfg
 
 
@@ -51,6 +52,10 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       patch_radius=0.35,
       max_height_diff=0.04,
     )
+    for terrain_name in ("hf_pyramid_slope", "hf_pyramid_slope_inv"):
+      sub_terrain = cfg.scene.terrain.terrain_generator.sub_terrains.get(terrain_name)
+      if isinstance(sub_terrain, HfPyramidSlopedTerrainCfg):
+        sub_terrain.slope_range = (0.0, 0.45)
     for sub_terrain in cfg.scene.terrain.terrain_generator.sub_terrains.values():
       sub_terrain.flat_patch_sampling = {"spawn": spawn_patch_cfg}
     cfg.events["reset_base"].func = mdp.reset_root_state_from_flat_patches
