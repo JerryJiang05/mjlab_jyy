@@ -91,10 +91,43 @@ class RmaTeacherRunner(MjlabOnPolicyRunner):
     self._teacher_encoder: torch.nn.Module | None = getattr(
       self.alg._raw_actor, "teacher_encoder", None
     )
+    self._install_nan_safe_optimizer_step()
 
   # ------------------------------------------------------------------
   # Private helpers
   # ------------------------------------------------------------------
+
+  @staticmethod
+  def _sanitize_module_state(module: torch.nn.Module) -> None:
+    with torch.no_grad():
+      for parameter in module.parameters():
+        if parameter.grad is not None:
+          parameter.grad.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
+        parameter.nan_to_num_(nan=0.0, posinf=1.0, neginf=-1.0)
+
+  @staticmethod
+  def _sanitize_optimizer_state(optimizer: torch.optim.Optimizer) -> None:
+    for state in optimizer.state.values():
+      for value in state.values():
+        if isinstance(value, torch.Tensor):
+          value.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
+
+  def _sanitize_training_state(self) -> None:
+    self._sanitize_module_state(self.alg._raw_actor)
+    self._sanitize_module_state(self.alg._raw_critic)
+    self._sanitize_optimizer_state(self.alg.optimizer)
+
+  def _install_nan_safe_optimizer_step(self) -> None:
+    optimizer = self.alg.optimizer
+    raw_step = optimizer.step
+
+    def nan_safe_step(*args, **kwargs):
+      self._sanitize_training_state()
+      result = raw_step(*args, **kwargs)
+      self._sanitize_training_state()
+      return result
+
+    optimizer.step = nan_safe_step
 
   def _get_obs_dims(self) -> tuple[int, int]:
     """Return (actor_obs_dim, privileged_obs_dim)."""
