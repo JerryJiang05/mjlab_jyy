@@ -130,7 +130,7 @@ class RmaTeacherActorModel(nn.Module):
     actor_obs = torch.cat(actor_terms, dim=-1)
     privileged_obs = cast(torch.Tensor, obs[self.privileged_obs_group])
     latent = self.teacher_encoder(privileged_obs)
-    return torch.cat((actor_obs, latent), dim=-1)
+    return torch.nan_to_num(torch.cat((actor_obs, latent), dim=-1))
 
   def _as_model_obs(self, obs: TensorDict) -> TensorDict:
     combined_obs = self._combined_actor_obs(obs)
@@ -147,12 +147,31 @@ class RmaTeacherActorModel(nn.Module):
     hidden_state=None,
     stochastic_output: bool = False,
   ) -> torch.Tensor:
+    self._sanitize_distribution_params()
     return self.model(
       self._as_model_obs(obs),
       masks=masks,
       hidden_state=hidden_state,
       stochastic_output=stochastic_output,
     )
+
+  def _sanitize_distribution_params(self) -> None:
+    distribution = getattr(self.model, "distribution", None)
+    if distribution is None:
+      return
+
+    with torch.no_grad():
+      std_param = getattr(distribution, "std_param", None)
+      if isinstance(std_param, torch.Tensor):
+        std_param.nan_to_num_(nan=1.0, posinf=1.0, neginf=1.0)
+        std_range = getattr(distribution, "std_range", (1e-6, 1e6))
+        std_param.clamp_(float(std_range[0]), float(std_range[1]))
+
+      log_std_param = getattr(distribution, "log_std_param", None)
+      if isinstance(log_std_param, torch.Tensor):
+        log_std_param.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
+        log_std_range = getattr(distribution, "log_std_range", (-20.0, 20.0))
+        log_std_param.clamp_(float(log_std_range[0]), float(log_std_range[1]))
 
   def update_normalization(self, obs: TensorDict) -> None:
     self.model.update_normalization(self._as_model_obs(obs))
