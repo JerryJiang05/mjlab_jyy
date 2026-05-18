@@ -308,6 +308,37 @@ def feet_air_time_variance(
   return torch.var(current_air_time, dim=1, unbiased=False)
 
 
+def feet_duty_ratio(
+  env: ManagerBasedRlEnv,
+  sensor_name: str,
+  target: float = 0.55,
+  min_phase_time: float = 0.05,
+  command_name: str | None = None,
+  command_threshold: float = 0.1,
+) -> torch.Tensor:
+  """Penalize deviation from a target stance duty ratio."""
+  sensor: ContactSensor = env.scene[sensor_name]
+  last_contact_time = sensor.data.last_contact_time
+  last_air_time = sensor.data.last_air_time
+  assert last_contact_time is not None
+  assert last_air_time is not None
+
+  period = last_contact_time + last_air_time
+  valid = (last_contact_time > min_phase_time) & (last_air_time > min_phase_time)
+  duty = last_contact_time / torch.clamp(period, min=1.0e-6)
+  error = torch.square(duty - target) * valid.float()
+  cost = torch.sum(error, dim=1) / torch.clamp(torch.sum(valid.float(), dim=1), min=1.0)
+
+  valid_duty = duty[valid]
+  if valid_duty.numel() > 0:
+    env.extras["log"]["Metrics/duty_ratio_mean"] = torch.mean(valid_duty)
+
+  if command_name is not None:
+    active = (_command_magnitude(env, command_name) > command_threshold).float()
+    cost = cost * active
+  return cost
+
+
 def feet_height(
   env: ManagerBasedRlEnv,
   sensor_name: str,

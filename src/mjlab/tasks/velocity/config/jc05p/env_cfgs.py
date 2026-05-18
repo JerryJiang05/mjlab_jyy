@@ -375,13 +375,24 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   )
   cfg.rewards["feet_gait"] = RewardTermCfg(
     func=mdp.feet_gait,
-    weight=0.1,
+    weight=0.2,
     params={
       "sensor_name": "feet_ground_contact",
       "synced_feet_pair_names": [
         ("FL_foot_link", "RR_foot_link"),
         ("FR_foot_link", "RL_foot_link"),
       ],
+    },
+  )
+  cfg.rewards["feet_duty_ratio"] = RewardTermCfg(
+    func=mdp.feet_duty_ratio,
+    weight=-0.3,
+    params={
+      "sensor_name": "feet_ground_contact",
+      "target": 0.55,
+      "min_phase_time": 0.05,
+      "command_name": "twist",
+      "command_threshold": 0.1,
     },
   )
   cfg.rewards["feet_slide"] = RewardTermCfg(
