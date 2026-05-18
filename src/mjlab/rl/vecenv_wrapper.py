@@ -73,7 +73,12 @@ class RslRlVecEnvWrapper(VecEnv):
     self, actions: torch.Tensor
   ) -> tuple[TensorDict, torch.Tensor, torch.Tensor, dict]:
     if self.clip_actions is not None:
+      actions = torch.nan_to_num(
+        actions, nan=0.0, posinf=self.clip_actions, neginf=-self.clip_actions
+      )
       actions = torch.clamp(actions, -self.clip_actions, self.clip_actions)
+    else:
+      actions = torch.nan_to_num(actions, nan=0.0, posinf=0.0, neginf=0.0)
     obs_dict, rew, terminated, truncated, extras = self.env.step(actions)
     term_or_trunc = terminated | truncated
     assert isinstance(rew, torch.Tensor)

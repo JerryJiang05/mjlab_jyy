@@ -22,4 +22,5 @@ def mean_action_acc(env: ManagerBasedRlEnv) -> torch.Tensor:
     - 2 * env.action_manager.prev_action
     + env.action_manager.prev_prev_action
   )
+  action_acc = torch.nan_to_num(action_acc, nan=0.0, posinf=0.0, neginf=0.0)
   return torch.mean(torch.abs(action_acc), dim=-1)  # (B,)

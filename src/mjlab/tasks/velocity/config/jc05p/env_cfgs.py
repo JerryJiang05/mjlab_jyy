@@ -351,7 +351,9 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     },
   )
 
+  cfg.rewards["action_rate_l2"].func = mdp.clipped_action_rate_l2
   cfg.rewards["action_rate_l2"].weight = -0.03
+  cfg.rewards["action_rate_l2"].params = {"clip": 2.0}
   cfg.rewards["feet_air_time"] = RewardTermCfg(
     func=mdp.feet_air_time_on_contact,
     weight=0.2,

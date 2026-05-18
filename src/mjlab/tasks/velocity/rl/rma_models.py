@@ -12,6 +12,8 @@ from tensordict import TensorDict
 from torch import nn
 from typing_extensions import cast
 
+_ACTION_OUTPUT_CLIP = 5.0
+
 
 class TeacherEncoderMLP(nn.Module):
   """Encode privileged observations into a compact latent."""
@@ -130,7 +132,8 @@ class RmaTeacherActorModel(nn.Module):
     actor_obs = torch.cat(actor_terms, dim=-1)
     privileged_obs = cast(torch.Tensor, obs[self.privileged_obs_group])
     latent = self.teacher_encoder(privileged_obs)
-    return torch.nan_to_num(torch.cat((actor_obs, latent), dim=-1))
+    combined = torch.cat((actor_obs, latent), dim=-1)
+    return torch.nan_to_num(combined, nan=0.0, posinf=0.0, neginf=0.0)
 
   def _as_model_obs(self, obs: TensorDict) -> TensorDict:
     combined_obs = self._combined_actor_obs(obs)
@@ -148,12 +151,27 @@ class RmaTeacherActorModel(nn.Module):
     stochastic_output: bool = False,
   ) -> torch.Tensor:
     self._sanitize_distribution_params()
-    return self.model(
-      self._as_model_obs(obs),
-      masks=masks,
-      hidden_state=hidden_state,
-      stochastic_output=stochastic_output,
+    model_obs = self._as_model_obs(obs)
+    latent = self.model.get_latent(model_obs, masks, hidden_state)
+    mlp_output = self.model.mlp(latent)
+    mlp_output = self._sanitize_action_output(mlp_output)
+
+    distribution = self.model.distribution
+    if distribution is None:
+      return mlp_output
+    if stochastic_output:
+      distribution.update(mlp_output)
+      output = distribution.sample()
+    else:
+      output = distribution.deterministic_output(mlp_output)
+    return self._sanitize_action_output(output)
+
+  @staticmethod
+  def _sanitize_action_output(output: torch.Tensor) -> torch.Tensor:
+    output = torch.nan_to_num(
+      output, nan=0.0, posinf=_ACTION_OUTPUT_CLIP, neginf=-_ACTION_OUTPUT_CLIP
     )
+    return torch.clamp(output, -_ACTION_OUTPUT_CLIP, _ACTION_OUTPUT_CLIP)
 
   def _sanitize_distribution_params(self) -> None:
     distribution = getattr(self.model, "distribution", None)

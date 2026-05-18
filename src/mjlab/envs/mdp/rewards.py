@@ -60,9 +60,21 @@ def action_rate_l2(env: ManagerBasedRlEnv) -> torch.Tensor:
 
   Operates on raw policy output (before per-term scale/offset).
   """
-  return torch.sum(
-    torch.square(env.action_manager.action - env.action_manager.prev_action), dim=1
-  )
+  action_rate = env.action_manager.action - env.action_manager.prev_action
+  action_rate = torch.nan_to_num(action_rate, nan=0.0, posinf=0.0, neginf=0.0)
+  return torch.sum(torch.square(action_rate), dim=1)
+
+
+def clipped_action_rate_l2(env: ManagerBasedRlEnv, clip: float = 2.0) -> torch.Tensor:
+  """Penalize action rate with a bounded L2 kernel.
+
+  Operates on raw policy output (before per-term scale/offset). Clipping the
+  per-dimension action delta keeps rare policy spikes from dominating returns.
+  """
+  action_rate = env.action_manager.action - env.action_manager.prev_action
+  action_rate = torch.nan_to_num(action_rate, nan=0.0, posinf=0.0, neginf=0.0)
+  action_rate = torch.clamp(action_rate, -clip, clip)
+  return torch.sum(torch.square(action_rate), dim=1)
 
 
 def action_acc_l2(env: ManagerBasedRlEnv) -> torch.Tensor:
@@ -75,6 +87,7 @@ def action_acc_l2(env: ManagerBasedRlEnv) -> torch.Tensor:
     - 2 * env.action_manager.prev_action
     + env.action_manager.prev_prev_action
   )
+  action_acc = torch.nan_to_num(action_acc, nan=0.0, posinf=0.0, neginf=0.0)
   return torch.sum(torch.square(action_acc), dim=1)
 
 

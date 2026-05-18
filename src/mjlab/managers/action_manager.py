@@ -163,10 +163,11 @@ class ActionManager(ManagerBase):
         f"Invalid action shape, expected: {self.total_action_dim},"
         f" received: {action.shape[1]}."
       )
+    action = torch.nan_to_num(action.to(self.device), nan=0.0, posinf=0.0, neginf=0.0)
     # Shift history: prev_prev ← prev ← current ← new.
     self._prev_prev_action[:] = self._prev_action
     self._prev_action[:] = self._action
-    self._action[:] = action.to(self.device)
+    self._action[:] = action
     # Split the flat action vector and route each slice to its term.
     idx = 0
     for term in self._terms.values():
