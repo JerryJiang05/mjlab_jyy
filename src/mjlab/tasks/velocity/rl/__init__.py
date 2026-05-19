@@ -2,6 +2,9 @@ from mjlab.tasks.velocity.rl.rma_models import (
   StudentLatentAdapter as StudentLatentAdapter,
 )
 from mjlab.tasks.velocity.rl.rma_models import (
+  StudentTemporalConvAdapter as StudentTemporalConvAdapter,
+)
+from mjlab.tasks.velocity.rl.rma_models import (
   TeacherEncoderMLP as TeacherEncoderMLP,
 )
 from mjlab.tasks.velocity.rl.rma_runner import (

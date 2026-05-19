@@ -59,6 +59,72 @@ class StudentLatentAdapter(nn.Module):
     return self.net(actor_obs)
 
 
+class StudentTemporalConvAdapter(nn.Module):
+  """Map actor observation history to teacher latent space via causal TCN."""
+
+  def __init__(
+    self,
+    actor_obs_dim: int,
+    latent_dim: int = 32,
+    history_steps: int = 6,
+    channels: tuple[int, ...] = (128, 128),
+    kernel_size: int = 3,
+  ) -> None:
+    super().__init__()
+    if history_steps < 1:
+      raise ValueError(f"history_steps must be >= 1, got {history_steps}")
+    if kernel_size < 1:
+      raise ValueError(f"kernel_size must be >= 1, got {kernel_size}")
+    if not channels:
+      raise ValueError("channels must be non-empty")
+
+    self.actor_obs_dim = actor_obs_dim
+    self.latent_dim = latent_dim
+    self.history_steps = history_steps
+    self.kernel_size = kernel_size
+    self.register_buffer(
+      "_history_steps_tensor", torch.tensor(history_steps), persistent=True
+    )
+
+    layers: list[nn.Module] = []
+    in_ch = actor_obs_dim
+    for i, out_ch in enumerate(channels):
+      dilation = 2**i
+      pad = (kernel_size - 1) * dilation
+      layers.append(
+        nn.Conv1d(
+          in_channels=in_ch,
+          out_channels=out_ch,
+          kernel_size=kernel_size,
+          dilation=dilation,
+          padding=pad,
+        )
+      )
+      layers.append(nn.ELU())
+      in_ch = out_ch
+    self.conv_stack = nn.Sequential(*layers)
+    self.head = nn.Linear(in_ch, latent_dim)
+
+  def forward(self, actor_obs_history: torch.Tensor) -> torch.Tensor:
+    if actor_obs_history.ndim != 3:
+      raise ValueError(
+        "StudentTemporalConvAdapter expects input of shape [B, T, F], "
+        f"got {tuple(actor_obs_history.shape)}"
+      )
+    if actor_obs_history.shape[-1] != self.actor_obs_dim:
+      raise ValueError(
+        "StudentTemporalConvAdapter actor feature mismatch: expected "
+        f"{self.actor_obs_dim}, got {actor_obs_history.shape[-1]}"
+      )
+
+    x = actor_obs_history.transpose(1, 2)  # [B, F, T]
+    x = self.conv_stack(x)
+    # Remove right-padding to enforce causality (keep first T outputs).
+    x = x[..., : actor_obs_history.shape[1]]
+    last = x[..., -1]  # [B, C]
+    return self.head(last)
+
+
 class RmaTeacherActorModel(nn.Module):
   """Actor model that appends a privileged teacher latent to actor observations.
 

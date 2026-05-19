@@ -41,7 +41,11 @@ import torch
 from torch import nn, optim
 
 from mjlab.rl.runner import MjlabOnPolicyRunner
-from mjlab.tasks.velocity.rl.rma_models import StudentLatentAdapter, TeacherEncoderMLP
+from mjlab.tasks.velocity.rl.rma_models import (
+  StudentLatentAdapter,
+  StudentTemporalConvAdapter,
+  TeacherEncoderMLP,
+)
 
 if TYPE_CHECKING:
   from rsl_rl.env import VecEnv
@@ -200,6 +204,14 @@ class RmaStudentImitationRunner:
           Learning rate for the student adapter.
       ``rma_student_hidden_dims`` (list[int], default [256, 128])
           Hidden layer sizes for the student adapter MLP.
+          ``rma_student_model`` (str, default "tcn")
+          Student adapter architecture. One of {"mlp", "tcn"}.
+        ``rma_student_history_steps`` (int, default 6)
+          Temporal history length used when ``rma_student_model="tcn"``.
+        ``rma_student_tcn_channels`` (list[int], default [128, 128])
+          TCN channel sizes used when ``rma_student_model="tcn"``.
+        ``rma_student_tcn_kernel_size`` (int, default 3)
+          TCN kernel size used when ``rma_student_model="tcn"``.
       ``rma_teacher_encoder_path`` (str or None)
           Explicit path to ``teacher_encoder.pt``.  If *None* the runner
           looks for ``teacher_encoder.pt`` in the same directory as
@@ -235,6 +247,12 @@ class RmaStudentImitationRunner:
     student_hidden: tuple[int, ...] = tuple(
       train_cfg.get("rma_student_hidden_dims", [256, 128])
     )
+    self.student_model_type: str = str(train_cfg.get("rma_student_model", "tcn"))
+    self.student_history_steps: int = int(train_cfg.get("rma_student_history_steps", 6))
+    student_tcn_channels: tuple[int, ...] = tuple(
+      train_cfg.get("rma_student_tcn_channels", [128, 128])
+    )
+    student_tcn_kernel_size: int = int(train_cfg.get("rma_student_tcn_kernel_size", 3))
 
     # Determine observation dimensions from the environment.
     obs = self.env.get_observations()
@@ -247,11 +265,25 @@ class RmaStudentImitationRunner:
       privileged_obs_dim=privileged_dim,
       latent_dim=latent_dim,
     ).to(device)
-    self.student_adapter = StudentLatentAdapter(
-      actor_obs_dim=actor_dim,
-      latent_dim=latent_dim,
-      hidden_dims=student_hidden,
-    ).to(device)
+    if self.student_model_type == "tcn":
+      self.student_adapter = StudentTemporalConvAdapter(
+        actor_obs_dim=actor_dim,
+        latent_dim=latent_dim,
+        history_steps=self.student_history_steps,
+        channels=student_tcn_channels,
+        kernel_size=student_tcn_kernel_size,
+      ).to(device)
+    elif self.student_model_type == "mlp":
+      self.student_adapter = StudentLatentAdapter(
+        actor_obs_dim=actor_dim,
+        latent_dim=latent_dim,
+        hidden_dims=student_hidden,
+      ).to(device)
+    else:
+      raise ValueError(
+        f"Unsupported rma_student_model={self.student_model_type!r}. "
+        "Expected 'mlp' or 'tcn'."
+      )
 
     # Load teacher encoder weights if a checkpoint is provided.
     if teacher_checkpoint is not None:
@@ -330,15 +362,30 @@ class RmaStudentImitationRunner:
           actor_obs_list.append(actor_obs.to(self.device))
           privileged_obs_list.append(privileged_obs.to(self.device))
 
-      actor_obs = torch.cat(actor_obs_list, dim=0)
-      privileged_obs = torch.cat(privileged_obs_list, dim=0)
+      actor_obs_seq = torch.stack(actor_obs_list, dim=1)  # [N, T, F]
+      privileged_obs_seq = torch.stack(privileged_obs_list, dim=1)  # [N, T, P]
+
+      n_envs, n_steps, _ = actor_obs_seq.shape
+      privileged_obs = privileged_obs_seq.view(-1, privileged_obs_seq.shape[-1])
 
       # ---- supervised step --------------------------------------------
       self.student_adapter.train()
       with torch.no_grad():
         target_latent = self.teacher_encoder(privileged_obs)
 
-      pred_latent = self.student_adapter(actor_obs)
+      if isinstance(self.student_adapter, StudentTemporalConvAdapter):
+        actor_windows = self._build_history_windows(
+          actor_obs_seq, self.student_adapter.history_steps
+        )
+        pred_latent = self.student_adapter(actor_windows)
+      else:
+        actor_obs = actor_obs_seq.view(-1, actor_obs_seq.shape[-1])
+        pred_latent = self.student_adapter(actor_obs)
+
+      assert pred_latent.shape == target_latent.shape, (
+        f"Student/teacher latent shape mismatch: {tuple(pred_latent.shape)} vs "
+        f"{tuple(target_latent.shape)} (N={n_envs}, T={n_steps})."
+      )
       loss = loss_fn(pred_latent, target_latent)
 
       self.optimizer.zero_grad()
@@ -403,6 +450,24 @@ class RmaStudentImitationRunner:
         "observation group."
       )
     return obs["actor"], obs[priv_key]
+
+  @staticmethod
+  def _build_history_windows(
+    actor_obs_seq: torch.Tensor,
+    history_steps: int,
+  ) -> torch.Tensor:
+    """Build causal fixed-length windows from [N, T, F] -> [N*T, H, F]."""
+    n_envs, n_steps, feat_dim = actor_obs_seq.shape
+    padded = torch.cat(
+      [
+        actor_obs_seq[:, :1, :].expand(n_envs, history_steps - 1, feat_dim),
+        actor_obs_seq,
+      ],
+      dim=1,
+    )
+    windows = [padded[:, t : t + history_steps, :] for t in range(n_steps)]
+    stacked = torch.stack(windows, dim=1)  # [N, T, H, F]
+    return stacked.view(n_envs * n_steps, history_steps, feat_dim)
 
   def save(self, path: str) -> None:
     """Save student adapter weights."""

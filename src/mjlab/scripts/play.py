@@ -17,7 +17,7 @@ from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.scripts._cli import maybe_print_top_level_help
 from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg, load_runner_cls
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
-from mjlab.tasks.velocity.rl import StudentLatentAdapter
+from mjlab.tasks.velocity.rl import StudentLatentAdapter, StudentTemporalConvAdapter
 from mjlab.utils.os import get_wandb_checkpoint_path
 from mjlab.utils.torch import configure_torch_backends
 from mjlab.utils.wrappers import VideoRecorder
@@ -84,14 +84,55 @@ def _infer_student_adapter_dims(
   return actor_obs_dim, latent_dim, hidden_dims
 
 
-def _load_student_adapter(path: str, device: str) -> StudentLatentAdapter:
+def _infer_student_tcn_dims(
+  state_dict: dict[str, torch.Tensor],
+) -> tuple[int, int, int, tuple[int, ...], int]:
+  conv_indices = sorted(
+    {
+      int(key.split(".", 2)[1])
+      for key in state_dict
+      if key.startswith("conv_stack.") and key.endswith(".weight")
+    }
+  )
+  if not conv_indices:
+    raise RuntimeError(
+      "Temporal student checkpoint has no conv_stack.<idx>.weight keys."
+    )
+  first_weight = state_dict[f"conv_stack.{conv_indices[0]}.weight"]
+  actor_obs_dim = int(first_weight.shape[1])
+  kernel_size = int(first_weight.shape[2])
+  channels = tuple(
+    int(state_dict[f"conv_stack.{idx}.weight"].shape[0]) for idx in conv_indices
+  )
+  if "head.weight" not in state_dict:
+    raise RuntimeError("Temporal student checkpoint missing head.weight")
+  latent_dim = int(state_dict["head.weight"].shape[0])
+  history_steps = int(state_dict.get("_history_steps_tensor", torch.tensor(6)).item())
+  return actor_obs_dim, latent_dim, history_steps, channels, kernel_size
+
+
+def _load_student_adapter(
+  path: str, device: str
+) -> StudentLatentAdapter | StudentTemporalConvAdapter:
   state_dict = torch.load(path, map_location=device, weights_only=True)
-  actor_obs_dim, latent_dim, hidden_dims = _infer_student_adapter_dims(state_dict)
-  adapter = StudentLatentAdapter(
-    actor_obs_dim=actor_obs_dim,
-    latent_dim=latent_dim,
-    hidden_dims=hidden_dims,
-  ).to(device)
+  if any(key.startswith("conv_stack.") for key in state_dict):
+    actor_obs_dim, latent_dim, history_steps, channels, kernel_size = (
+      _infer_student_tcn_dims(state_dict)
+    )
+    adapter = StudentTemporalConvAdapter(
+      actor_obs_dim=actor_obs_dim,
+      latent_dim=latent_dim,
+      history_steps=history_steps,
+      channels=channels,
+      kernel_size=kernel_size,
+    ).to(device)
+  else:
+    actor_obs_dim, latent_dim, hidden_dims = _infer_student_adapter_dims(state_dict)
+    adapter = StudentLatentAdapter(
+      actor_obs_dim=actor_obs_dim,
+      latent_dim=latent_dim,
+      hidden_dims=hidden_dims,
+    ).to(device)
   adapter.load_state_dict(state_dict)
   adapter.eval()
   return adapter
@@ -100,7 +141,11 @@ def _load_student_adapter(path: str, device: str) -> StudentLatentAdapter:
 class RmaStudentPolicy:
   """Inference policy that replaces privileged teacher latent with student latent."""
 
-  def __init__(self, teacher_actor: torch.nn.Module, adapter: StudentLatentAdapter):
+  def __init__(
+    self,
+    teacher_actor: torch.nn.Module,
+    adapter: StudentLatentAdapter | StudentTemporalConvAdapter,
+  ):
     if not hasattr(teacher_actor, "actor_obs_groups") or not hasattr(
       teacher_actor, "model"
     ):
@@ -113,12 +158,33 @@ class RmaStudentPolicy:
     self.actor_obs_groups = cast(list[str], teacher_actor.actor_obs_groups)
     self.model = cast(Any, teacher_actor.model)
     self.sanitize_action_output = cast(Any, teacher_actor._sanitize_action_output)
+    self._actor_history: torch.Tensor | None = None
+
+  def _student_latent(self, actor_obs: torch.Tensor) -> torch.Tensor:
+    if isinstance(self.adapter, StudentTemporalConvAdapter):
+      history_steps = self.adapter.history_steps
+      if (
+        self._actor_history is None
+        or self._actor_history.shape[0] != actor_obs.shape[0]
+        or self._actor_history.shape[-1] != actor_obs.shape[-1]
+        or self._actor_history.shape[1] != history_steps
+      ):
+        self._actor_history = (
+          actor_obs.unsqueeze(1)
+          .expand(actor_obs.shape[0], history_steps, actor_obs.shape[-1])
+          .clone()
+        )
+      else:
+        self._actor_history = torch.roll(self._actor_history, shifts=-1, dims=1)
+        self._actor_history[:, -1, :] = actor_obs
+      return self.adapter(self._actor_history)
+    return self.adapter(actor_obs)
 
   def __call__(self, obs: torch.Tensor) -> torch.Tensor:
     obs_td = cast(TensorDict, obs)
     actor_terms = [cast(torch.Tensor, obs_td[group]) for group in self.actor_obs_groups]
     actor_obs = torch.cat(actor_terms, dim=-1)
-    student_latent = self.adapter(actor_obs)
+    student_latent = self._student_latent(actor_obs)
     combined = torch.cat((actor_obs, student_latent), dim=-1)
     combined = torch.nan_to_num(combined, nan=0.0, posinf=0.0, neginf=0.0)
     model_obs = TensorDict(

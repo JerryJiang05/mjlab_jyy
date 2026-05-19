@@ -62,6 +62,32 @@ def main() -> None:
   )
   parser.add_argument("--latent-dim", type=int, default=32)
   parser.add_argument("--lr", type=float, default=1e-3)
+  parser.add_argument(
+    "--student-model",
+    type=str,
+    default="tcn",
+    choices=("mlp", "tcn"),
+    help="Student adapter architecture.",
+  )
+  parser.add_argument(
+    "--student-history-steps",
+    type=int,
+    default=6,
+    help="History length used by temporal student model (TCN).",
+  )
+  parser.add_argument(
+    "--student-tcn-channels",
+    type=int,
+    nargs="+",
+    default=[128, 128],
+    help="TCN channel sizes for temporal student model.",
+  )
+  parser.add_argument(
+    "--student-tcn-kernel-size",
+    type=int,
+    default=3,
+    help="TCN kernel size for temporal student model.",
+  )
   parser.add_argument("--save-interval", type=int, default=500)
   parser.add_argument(
     "--log-interval",
@@ -110,6 +136,10 @@ def main() -> None:
   train_cfg["rma_latent_dim"] = args.latent_dim
   train_cfg["rma_student_lr"] = args.lr
   train_cfg["num_steps_per_env"] = args.num_steps_per_env
+  train_cfg["rma_student_model"] = args.student_model
+  train_cfg["rma_student_history_steps"] = args.student_history_steps
+  train_cfg["rma_student_tcn_channels"] = list(args.student_tcn_channels)
+  train_cfg["rma_student_tcn_kernel_size"] = args.student_tcn_kernel_size
 
   env_wrapped = RslRlVecEnvWrapper(env)
 
@@ -136,6 +166,10 @@ def main() -> None:
         "num_steps_per_env": args.num_steps_per_env,
         "latent_dim": args.latent_dim,
         "lr": args.lr,
+        "student_model": args.student_model,
+        "student_history_steps": args.student_history_steps,
+        "student_tcn_channels": list(args.student_tcn_channels),
+        "student_tcn_kernel_size": args.student_tcn_kernel_size,
         "save_interval": args.save_interval,
         "log_interval": args.log_interval,
         "device": args.device,
@@ -159,6 +193,7 @@ def main() -> None:
     f"  steps/env    : {args.num_steps_per_env}\n"
     f"  latent_dim   : {args.latent_dim}\n"
     f"  lr           : {args.lr}\n"
+    f"  student model: {args.student_model}\n"
     f"  log_dir      : {log_dir}\n"
     f"  teacher ckpt : {args.teacher_checkpoint}"
   )
