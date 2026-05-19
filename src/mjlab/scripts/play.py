@@ -43,6 +43,10 @@ class PlayConfig:
   checkpoint_file: str | None = None
   student_checkpoint_file: str | None = None
   """Optional RMA student adapter checkpoint to pair with the loaded teacher actor."""
+  student_debug: bool = False
+  """Log student-vs-teacher latent diagnostics during play (RMA student mode)."""
+  student_debug_interval: int = 200
+  """Play steps between student debug log prints."""
   motion_file: str | None = None
   num_envs: int | None = None
   device: str | None = None
@@ -145,6 +149,9 @@ class RmaStudentPolicy:
     self,
     teacher_actor: torch.nn.Module,
     adapter: StudentLatentAdapter | StudentTemporalConvAdapter,
+    env: RslRlVecEnvWrapper | None = None,
+    debug: bool = False,
+    debug_interval: int = 200,
   ):
     if not hasattr(teacher_actor, "actor_obs_groups") or not hasattr(
       teacher_actor, "model"
@@ -156,13 +163,26 @@ class RmaStudentPolicy:
     self.teacher_actor = teacher_actor.eval()
     self.adapter = adapter.eval()
     self.actor_obs_groups = cast(list[str], teacher_actor.actor_obs_groups)
+    self.privileged_obs_group = cast(
+      str, getattr(teacher_actor, "privileged_obs_group", "privileged")
+    )
     self.model = cast(Any, teacher_actor.model)
+    self.teacher_encoder = cast(Any, getattr(teacher_actor, "teacher_encoder", None))
     self.sanitize_action_output = cast(Any, teacher_actor._sanitize_action_output)
+    self.env = env
+    self.debug = debug
+    self.debug_interval = max(int(debug_interval), 1)
+    self._step_count = 0
     self._actor_history: torch.Tensor | None = None
 
   def _student_latent(self, actor_obs: torch.Tensor) -> torch.Tensor:
     if isinstance(self.adapter, StudentTemporalConvAdapter):
       history_steps = self.adapter.history_steps
+      reset_mask: torch.Tensor | None = None
+      if self.env is not None and hasattr(self.env, "episode_length_buf"):
+        episode_length = self.env.episode_length_buf.to(device=actor_obs.device)
+        reset_mask = episode_length <= 1
+
       if (
         self._actor_history is None
         or self._actor_history.shape[0] != actor_obs.shape[0]
@@ -177,14 +197,47 @@ class RmaStudentPolicy:
       else:
         self._actor_history = torch.roll(self._actor_history, shifts=-1, dims=1)
         self._actor_history[:, -1, :] = actor_obs
+        if reset_mask is not None and torch.any(reset_mask):
+          self._actor_history[reset_mask] = (
+            actor_obs[reset_mask].unsqueeze(1).expand(-1, history_steps, -1)
+          )
       return self.adapter(self._actor_history)
     return self.adapter(actor_obs)
 
+  def _maybe_debug_latent(
+    self,
+    obs_td: TensorDict,
+    student_latent: torch.Tensor,
+  ) -> None:
+    if not self.debug:
+      return
+    if self.teacher_encoder is None:
+      return
+    if self.privileged_obs_group not in obs_td.keys():
+      return
+    if self._step_count % self.debug_interval != 0:
+      return
+    privileged_obs = cast(torch.Tensor, obs_td[self.privileged_obs_group])
+    with torch.no_grad():
+      teacher_latent = self.teacher_encoder(privileged_obs)
+      mse = torch.mean((student_latent - teacher_latent) ** 2).item()
+      cos = (
+        torch.nn.functional.cosine_similarity(student_latent, teacher_latent, dim=-1)
+        .mean()
+        .item()
+      )
+    print(
+      "[RmaStudentPolicy] latent_debug "
+      f"step={self._step_count} mse={mse:.6f} cos={cos:.6f}"
+    )
+
   def __call__(self, obs: torch.Tensor) -> torch.Tensor:
+    self._step_count += 1
     obs_td = cast(TensorDict, obs)
     actor_terms = [cast(torch.Tensor, obs_td[group]) for group in self.actor_obs_groups]
     actor_obs = torch.cat(actor_terms, dim=-1)
     student_latent = self._student_latent(actor_obs)
+    self._maybe_debug_latent(obs_td, student_latent)
     combined = torch.cat((actor_obs, student_latent), dim=-1)
     combined = torch.nan_to_num(combined, nan=0.0, posinf=0.0, neginf=0.0)
     model_obs = TensorDict(
@@ -359,7 +412,14 @@ def run_play(task_id: str, cfg: PlayConfig):
         raise FileNotFoundError(f"Student checkpoint file not found: {student_path}")
       student_adapter = _load_student_adapter(str(student_path), device)
       policy = cast(
-        PolicyProtocol, RmaStudentPolicy(runner.alg._raw_actor, student_adapter)
+        PolicyProtocol,
+        RmaStudentPolicy(
+          runner.alg._raw_actor,
+          student_adapter,
+          env=env,
+          debug=cfg.student_debug,
+          debug_interval=cfg.student_debug_interval,
+        ),
       )
       print(f"[INFO]: Loaded RMA student adapter: {student_path.name}")
     else:
@@ -381,7 +441,13 @@ def run_play(task_id: str, cfg: PlayConfig):
         student_adapter = _load_student_adapter(cfg.student_checkpoint_file, device)
         return cast(
           PolicyProtocol,
-          RmaStudentPolicy(_ckpt_runner.alg._raw_actor, student_adapter),
+          RmaStudentPolicy(
+            _ckpt_runner.alg._raw_actor,
+            student_adapter,
+            env=env,
+            debug=cfg.student_debug,
+            debug_interval=cfg.student_debug_interval,
+          ),
         )
       return _ckpt_runner.get_inference_policy(device=device)
 

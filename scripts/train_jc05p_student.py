@@ -88,6 +88,13 @@ def main() -> None:
     default=3,
     help="TCN kernel size for temporal student model.",
   )
+  parser.add_argument(
+    "--student-rollout-policy",
+    type=str,
+    default="teacher",
+    choices=("teacher", "zero"),
+    help="Policy used to collect Step-2 distillation data.",
+  )
   parser.add_argument("--save-interval", type=int, default=500)
   parser.add_argument(
     "--log-interval",
@@ -140,6 +147,7 @@ def main() -> None:
   train_cfg["rma_student_history_steps"] = args.student_history_steps
   train_cfg["rma_student_tcn_channels"] = list(args.student_tcn_channels)
   train_cfg["rma_student_tcn_kernel_size"] = args.student_tcn_kernel_size
+  train_cfg["rma_student_rollout_policy"] = args.student_rollout_policy
 
   env_wrapped = RslRlVecEnvWrapper(env)
 
@@ -170,6 +178,7 @@ def main() -> None:
         "student_history_steps": args.student_history_steps,
         "student_tcn_channels": list(args.student_tcn_channels),
         "student_tcn_kernel_size": args.student_tcn_kernel_size,
+        "student_rollout_policy": args.student_rollout_policy,
         "save_interval": args.save_interval,
         "log_interval": args.log_interval,
         "device": args.device,
@@ -194,6 +203,7 @@ def main() -> None:
     f"  latent_dim   : {args.latent_dim}\n"
     f"  lr           : {args.lr}\n"
     f"  student model: {args.student_model}\n"
+    f"  rollout pol. : {args.student_rollout_policy}\n"
     f"  log_dir      : {log_dir}\n"
     f"  teacher ckpt : {args.teacher_checkpoint}"
   )

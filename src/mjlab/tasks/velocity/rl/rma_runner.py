@@ -34,6 +34,7 @@ Usage::
 from __future__ import annotations
 
 import os
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -212,6 +213,9 @@ class RmaStudentImitationRunner:
           TCN channel sizes used when ``rma_student_model="tcn"``.
         ``rma_student_tcn_kernel_size`` (int, default 3)
           TCN kernel size used when ``rma_student_model="tcn"``.
+          ``rma_student_rollout_policy`` (str, default "teacher")
+            Rollout policy used to collect Step-2 distillation data.
+            One of {"teacher", "zero"}.
       ``rma_teacher_encoder_path`` (str or None)
           Explicit path to ``teacher_encoder.pt``.  If *None* the runner
           looks for ``teacher_encoder.pt`` in the same directory as
@@ -253,6 +257,9 @@ class RmaStudentImitationRunner:
       train_cfg.get("rma_student_tcn_channels", [128, 128])
     )
     student_tcn_kernel_size: int = int(train_cfg.get("rma_student_tcn_kernel_size", 3))
+    self.student_rollout_policy: str = str(
+      train_cfg.get("rma_student_rollout_policy", "teacher")
+    )
 
     # Determine observation dimensions from the environment.
     obs = self.env.get_observations()
@@ -307,6 +314,33 @@ class RmaStudentImitationRunner:
     for p in self.teacher_encoder.parameters():
       p.requires_grad_(False)
 
+    self._teacher_policy = None
+    self._teacher_runner: RmaTeacherRunner | None = None
+    if self.student_rollout_policy == "teacher":
+      if teacher_checkpoint is None:
+        raise ValueError(
+          "rma_student_rollout_policy='teacher' requires teacher_checkpoint."
+        )
+      teacher_runner = RmaTeacherRunner(
+        env=self.env,
+        train_cfg=deepcopy(train_cfg),
+        log_dir=None,
+        device=device,
+      )
+      teacher_runner.load(
+        teacher_checkpoint,
+        load_cfg={"actor": True},
+        strict=True,
+        map_location=device,
+      )
+      self._teacher_policy = teacher_runner.get_inference_policy(device=device)
+      self._teacher_runner = teacher_runner
+    elif self.student_rollout_policy != "zero":
+      raise ValueError(
+        f"Unsupported rma_student_rollout_policy={self.student_rollout_policy!r}. "
+        "Expected 'teacher' or 'zero'."
+      )
+
     self.optimizer: optim.Optimizer = optim.Adam(
       self.student_adapter.parameters(), lr=student_lr
     )
@@ -352,15 +386,22 @@ class RmaStudentImitationRunner:
       # ---- collect a batch of observations ----------------------------
       actor_obs_list: list[torch.Tensor] = []
       privileged_obs_list: list[torch.Tensor] = []
+      rollout_obs = obs
 
       with torch.inference_mode():
         for _ in range(num_steps):
           n_envs = self.env.num_envs
-          actions = torch.zeros(n_envs, self.env.num_actions, device=self.env.device)
-          obs, _rewards, _dones, _extras = self.env.step(actions)
-          actor_obs, privileged_obs = self._split_obs_groups(obs)
+          if self.student_rollout_policy == "teacher":
+            assert self._teacher_policy is not None
+            actions = self._teacher_policy(rollout_obs)
+            actions = torch.nan_to_num(actions, nan=0.0, posinf=0.0, neginf=0.0)
+          else:
+            actions = torch.zeros(n_envs, self.env.num_actions, device=self.env.device)
+          rollout_obs, _rewards, _dones, _extras = self.env.step(actions)
+          actor_obs, privileged_obs = self._split_obs_groups(rollout_obs)
           actor_obs_list.append(actor_obs.to(self.device))
           privileged_obs_list.append(privileged_obs.to(self.device))
+      obs = rollout_obs
 
       actor_obs_seq = torch.stack(actor_obs_list, dim=1)  # [N, T, F]
       privileged_obs_seq = torch.stack(privileged_obs_list, dim=1)  # [N, T, P]
