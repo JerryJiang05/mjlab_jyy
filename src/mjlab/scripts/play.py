@@ -6,20 +6,23 @@ import time as _time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 
 import torch
 import tyro
+from tensordict import TensorDict
 
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.scripts._cli import maybe_print_top_level_help
 from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg, load_runner_cls
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
+from mjlab.tasks.velocity.rl import StudentLatentAdapter
 from mjlab.utils.os import get_wandb_checkpoint_path
 from mjlab.utils.torch import configure_torch_backends
 from mjlab.utils.wrappers import VideoRecorder
 from mjlab.viewer import NativeMujocoViewer, ViserPlayViewer
+from mjlab.viewer.base import PolicyProtocol
 from mjlab.viewer.viser.viewer import CheckpointManager, format_time_ago
 
 
@@ -38,6 +41,8 @@ class PlayConfig:
   wandb_checkpoint_name: str | None = None
   """Optional checkpoint name within the W&B run to load (e.g. 'model_4000.pt')."""
   checkpoint_file: str | None = None
+  student_checkpoint_file: str | None = None
+  """Optional RMA student adapter checkpoint to pair with the loaded teacher actor."""
   motion_file: str | None = None
   num_envs: int | None = None
   device: str | None = None
@@ -54,6 +59,83 @@ class PlayConfig:
 
   # Internal flag used by demo script.
   _demo_mode: tyro.conf.Suppress[bool] = False
+
+
+def _infer_student_adapter_dims(
+  state_dict: dict[str, torch.Tensor],
+) -> tuple[int, int, tuple[int, ...]]:
+  layer_indices = sorted(
+    {
+      int(key.split(".", 2)[1])
+      for key in state_dict
+      if key.startswith("net.") and key.endswith(".weight")
+    }
+  )
+  if not layer_indices:
+    raise RuntimeError("Student adapter checkpoint has no net.<idx>.weight keys.")
+
+  first_weight = state_dict[f"net.{layer_indices[0]}.weight"]
+  last_weight = state_dict[f"net.{layer_indices[-1]}.weight"]
+  actor_obs_dim = int(first_weight.shape[1])
+  latent_dim = int(last_weight.shape[0])
+  hidden_dims = tuple(
+    int(state_dict[f"net.{idx}.weight"].shape[0]) for idx in layer_indices[:-1]
+  )
+  return actor_obs_dim, latent_dim, hidden_dims
+
+
+def _load_student_adapter(path: str, device: str) -> StudentLatentAdapter:
+  state_dict = torch.load(path, map_location=device, weights_only=True)
+  actor_obs_dim, latent_dim, hidden_dims = _infer_student_adapter_dims(state_dict)
+  adapter = StudentLatentAdapter(
+    actor_obs_dim=actor_obs_dim,
+    latent_dim=latent_dim,
+    hidden_dims=hidden_dims,
+  ).to(device)
+  adapter.load_state_dict(state_dict)
+  adapter.eval()
+  return adapter
+
+
+class RmaStudentPolicy:
+  """Inference policy that replaces privileged teacher latent with student latent."""
+
+  def __init__(self, teacher_actor: torch.nn.Module, adapter: StudentLatentAdapter):
+    if not hasattr(teacher_actor, "actor_obs_groups") or not hasattr(
+      teacher_actor, "model"
+    ):
+      raise RuntimeError(
+        "RMA student play requires a teacher actor with actor_obs_groups/model. "
+        "Load an RMA teacher checkpoint with --checkpoint-file."
+      )
+    self.teacher_actor = teacher_actor.eval()
+    self.adapter = adapter.eval()
+    self.actor_obs_groups = cast(list[str], teacher_actor.actor_obs_groups)
+    self.model = cast(Any, teacher_actor.model)
+    self.sanitize_action_output = cast(Any, teacher_actor._sanitize_action_output)
+
+  def __call__(self, obs: torch.Tensor) -> torch.Tensor:
+    obs_td = cast(TensorDict, obs)
+    actor_terms = [cast(torch.Tensor, obs_td[group]) for group in self.actor_obs_groups]
+    actor_obs = torch.cat(actor_terms, dim=-1)
+    student_latent = self.adapter(actor_obs)
+    combined = torch.cat((actor_obs, student_latent), dim=-1)
+    combined = torch.nan_to_num(combined, nan=0.0, posinf=0.0, neginf=0.0)
+    model_obs = TensorDict(
+      {"rma_actor": combined},
+      batch_size=combined.shape[:-1],
+      device=combined.device,
+    )
+
+    latent = self.model.get_latent(model_obs)
+    mlp_output = self.model.mlp(latent)
+    mlp_output = self.sanitize_action_output(mlp_output)
+    distribution = self.model.distribution
+    if distribution is None:
+      return mlp_output
+    distribution.update(mlp_output)
+    output = distribution.deterministic_output(mlp_output)
+    return self.sanitize_action_output(output)
 
 
 def run_play(task_id: str, cfg: PlayConfig):
@@ -205,7 +287,17 @@ def run_play(task_id: str, cfg: PlayConfig):
     runner.load(
       str(resume_path), load_cfg={"actor": True}, strict=True, map_location=device
     )
-    policy = runner.get_inference_policy(device=device)
+    if cfg.student_checkpoint_file is not None:
+      student_path = Path(cfg.student_checkpoint_file)
+      if not student_path.exists():
+        raise FileNotFoundError(f"Student checkpoint file not found: {student_path}")
+      student_adapter = _load_student_adapter(str(student_path), device)
+      policy = cast(
+        PolicyProtocol, RmaStudentPolicy(runner.alg._raw_actor, student_adapter)
+      )
+      print(f"[INFO]: Loaded RMA student adapter: {student_path.name}")
+    else:
+      policy = runner.get_inference_policy(device=device)
 
   # Build checkpoint manager for hot-swapping checkpoints in the viewer.
   ckpt_manager: CheckpointManager | None = None
@@ -219,6 +311,12 @@ def run_play(task_id: str, cfg: PlayConfig):
         strict=True,
         map_location=device,
       )
+      if cfg.student_checkpoint_file is not None:
+        student_adapter = _load_student_adapter(cfg.student_checkpoint_file, device)
+        return cast(
+          PolicyProtocol,
+          RmaStudentPolicy(_ckpt_runner.alg._raw_actor, student_adapter),
+        )
       return _ckpt_runner.get_inference_policy(device=device)
 
     if cfg.wandb_run_path is None:
