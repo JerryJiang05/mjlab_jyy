@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import nn, optim
@@ -238,13 +238,9 @@ class RmaStudentImitationRunner:
 
     # Determine observation dimensions from the environment.
     obs = self.env.get_observations()
-    if isinstance(obs, dict):
-      actor_dim: int = obs["actor"].shape[-1]
-      priv_key = "privileged" if "privileged" in obs else "critic"
-      privileged_dim: int = obs[priv_key].shape[-1]
-    else:
-      actor_dim = obs.shape[-1]
-      privileged_dim = actor_dim
+    actor_obs, privileged_obs = self._split_obs_groups(obs)
+    actor_dim: int = actor_obs.shape[-1]
+    privileged_dim: int = privileged_obs.shape[-1]
 
     # Build teacher encoder (frozen) and student adapter (trainable).
     self.teacher_encoder = TeacherEncoderMLP(
@@ -308,7 +304,7 @@ class RmaStudentImitationRunner:
     total_it = start_it + num_learning_iterations
 
     obs = self.env.get_observations()
-    if not isinstance(obs, dict):
+    if not self._has_obs_group(obs, "actor"):
       raise RuntimeError(
         "RmaStudentImitationRunner requires a multi-group observation "
         "dict with at least 'actor' and 'privileged'/'critic' keys."
@@ -326,9 +322,9 @@ class RmaStudentImitationRunner:
           n_envs = self.env.num_envs
           actions = torch.zeros(n_envs, self.env.num_actions, device=self.env.device)
           obs, _rewards, _dones, _extras = self.env.step(actions)
-          actor_obs_list.append(obs["actor"].to(self.device))
-          priv_key = "privileged" if "privileged" in obs else "critic"
-          privileged_obs_list.append(obs[priv_key].to(self.device))
+          actor_obs, privileged_obs = self._split_obs_groups(obs)
+          actor_obs_list.append(actor_obs.to(self.device))
+          privileged_obs_list.append(privileged_obs.to(self.device))
 
       actor_obs = torch.cat(actor_obs_list, dim=0)
       privileged_obs = torch.cat(privileged_obs_list, dim=0)
@@ -377,6 +373,32 @@ class RmaStudentImitationRunner:
   # ------------------------------------------------------------------
   # Checkpoint helpers
   # ------------------------------------------------------------------
+
+  @staticmethod
+  def _has_obs_group(obs: Any, key: str) -> bool:
+    try:
+      return key in obs.keys()
+    except AttributeError:
+      try:
+        return key in obs
+      except TypeError:
+        return False
+
+  @classmethod
+  def _split_obs_groups(cls, obs: Any) -> tuple[torch.Tensor, torch.Tensor]:
+    if not cls._has_obs_group(obs, "actor"):
+      raise RuntimeError(
+        "RmaStudentImitationRunner requires an observation object with an "
+        "'actor' group."
+      )
+
+    priv_key = "privileged" if cls._has_obs_group(obs, "privileged") else "critic"
+    if not cls._has_obs_group(obs, priv_key):
+      raise RuntimeError(
+        "RmaStudentImitationRunner requires a 'privileged' or 'critic' "
+        "observation group."
+      )
+    return obs["actor"], obs[priv_key]
 
   def save(self, path: str) -> None:
     """Save student adapter weights."""
