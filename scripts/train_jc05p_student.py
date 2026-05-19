@@ -54,9 +54,21 @@ def main() -> None:
   )
   parser.add_argument("--num-envs", type=int, default=64)
   parser.add_argument("--num-iterations", type=int, default=5000)
+  parser.add_argument(
+    "--num-steps-per-env",
+    type=int,
+    default=24,
+    help="Rollout steps collected before each supervised student update.",
+  )
   parser.add_argument("--latent-dim", type=int, default=32)
   parser.add_argument("--lr", type=float, default=1e-3)
   parser.add_argument("--save-interval", type=int, default=500)
+  parser.add_argument(
+    "--log-interval",
+    type=int,
+    default=100,
+    help="Print student imitation progress every N updates.",
+  )
   parser.add_argument(
     "--logger",
     choices=("wandb", "none"),
@@ -97,6 +109,7 @@ def main() -> None:
   train_cfg = asdict(rl_cfg)
   train_cfg["rma_latent_dim"] = args.latent_dim
   train_cfg["rma_student_lr"] = args.lr
+  train_cfg["num_steps_per_env"] = args.num_steps_per_env
 
   env_wrapped = RslRlVecEnvWrapper(env)
 
@@ -120,9 +133,11 @@ def main() -> None:
         "teacher_checkpoint": args.teacher_checkpoint,
         "num_envs": args.num_envs,
         "num_iterations": args.num_iterations,
+        "num_steps_per_env": args.num_steps_per_env,
         "latent_dim": args.latent_dim,
         "lr": args.lr,
         "save_interval": args.save_interval,
+        "log_interval": args.log_interval,
         "device": args.device,
       },
     )
@@ -141,6 +156,7 @@ def main() -> None:
     f"  task         : {args.task}\n"
     f"  num_envs     : {args.num_envs}\n"
     f"  iterations   : {args.num_iterations}\n"
+    f"  steps/env    : {args.num_steps_per_env}\n"
     f"  latent_dim   : {args.latent_dim}\n"
     f"  lr           : {args.lr}\n"
     f"  log_dir      : {log_dir}\n"
@@ -150,6 +166,7 @@ def main() -> None:
   runner.learn(
     num_learning_iterations=args.num_iterations,
     save_interval=args.save_interval,
+    log_interval=args.log_interval,
   )
   if wandb_run is not None:
     wandb_run.finish()

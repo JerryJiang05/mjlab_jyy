@@ -287,6 +287,7 @@ class RmaStudentImitationRunner:
     self,
     num_learning_iterations: int,
     save_interval: int = 500,
+    log_interval: int | None = None,
   ) -> None:
     """Run the supervised imitation loop.
 
@@ -296,6 +297,9 @@ class RmaStudentImitationRunner:
         Number of gradient update steps to perform.
     save_interval:
         Save a checkpoint every ``save_interval`` steps.
+    log_interval:
+        Print progress every ``log_interval`` steps.  If ``None``, choose a
+        conservative interval from the total iteration count.
     """
     num_steps: int = self.cfg.get("num_steps_per_env", 24)
     loss_fn = nn.MSELoss()
@@ -310,7 +314,7 @@ class RmaStudentImitationRunner:
         "dict with at least 'actor' and 'privileged'/'critic' keys."
       )
 
-    log_interval = max(num_learning_iterations // 20, 1)
+    log_interval = log_interval or max(min(num_learning_iterations // 20, 100), 1)
 
     for it in range(start_it, total_it):
       # ---- collect a batch of observations ----------------------------
@@ -353,7 +357,7 @@ class RmaStudentImitationRunner:
         )
 
       # ---- logging / checkpointing ------------------------------------
-      if (it + 1) % log_interval == 0:
+      if it == start_it or (it + 1) % log_interval == 0:
         print(
           f"[RmaStudent] iter {it + 1}/{total_it}  imitation_loss={loss.item():.6f}"
         )
