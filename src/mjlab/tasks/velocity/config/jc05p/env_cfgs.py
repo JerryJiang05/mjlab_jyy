@@ -138,11 +138,11 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg.curriculum["adaptive_terrain"].params = {
       "command_name": "twist",
       "traversability_min": 0.5,
-      "traversability_max": 0.9,
+      "traversability_max": 0.95,
       "speed_threshold": 0.2,
       "command_threshold": 0.05,
       "transition_prob": 0.8,
-      "replay_prob": 0.05,
+      "replay_prob": 0.15,
       "ema_alpha": 0.05,
       "weight_sigma": 0.2,
       "tracking_error_std": 0.8,
