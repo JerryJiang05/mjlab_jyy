@@ -273,7 +273,7 @@ def jc05p_rough_env_cfg(
 
   cfg.rewards["joint_torques_l2"] = RewardTermCfg(
     func=envs_mdp.joint_torques_l2,
-    weight=-5e-5,
+    weight=-3e-5,
     params={"asset_cfg": SceneEntityCfg("robot", actuator_names=".*")},
   )
   cfg.rewards["calf_joint_torques_l2"] = RewardTermCfg(
@@ -439,7 +439,7 @@ def jc05p_rough_env_cfg(
     weight=-0.35,
     params={
       "height_sensor_name": "foot_height_scan",
-      "target_height": 0.07,
+      "target_height": 0.10,
       "command_name": "twist",
       "command_threshold": 0.1,
       "asset_cfg": SceneEntityCfg("robot", site_names=_jc05p_foot_sites()),
@@ -451,7 +451,7 @@ def jc05p_rough_env_cfg(
     params={
       "sensor_name": "feet_ground_contact",
       "height_sensor_name": "foot_height_scan",
-      "target_height": 0.07,
+      "target_height": 0.10,
       "command_name": "twist",
       "command_threshold": 0.1,
     },
