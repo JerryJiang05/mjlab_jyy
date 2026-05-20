@@ -23,6 +23,8 @@ Added
   ``src/mjlab/tasks/velocity/config/quadruped/`` so new four-legged robot
   tasks can be configured by supplying the robot asset, root body, foot
   geometry names, and foot sites.
+- Added JC05P V2 robot assets and velocity task registrations for flat,
+  rough, PPO, and RMA teacher training.
 - Added ``--log-root`` CLI option to ``train``, ``play``, and ``evaluate``
   scripts for choosing where training logs are stored. Defaults to
   ``logs/rsl_rl`` (unchanged behavior). Useful for directing outputs to a

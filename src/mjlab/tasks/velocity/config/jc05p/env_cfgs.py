@@ -3,7 +3,13 @@
 import math
 from copy import deepcopy
 
-from mjlab.asset_zoo.robots import JC05P_ACTION_SCALE, get_jc05p_robot_cfg
+from mjlab.asset_zoo.robots import (
+  JC05P_ACTION_SCALE,
+  JC05PV2_ACTION_SCALE,
+  get_jc05p_robot_cfg,
+  get_jc05pv2_robot_cfg,
+)
+from mjlab.entity import EntityCfg
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs import mdp as envs_mdp
 from mjlab.envs.mdp.actions import JointPositionActionCfg
@@ -35,11 +41,19 @@ def _jc05p_foot_bodies() -> tuple[str, ...]:
   return ("FL_foot_link", "FR_foot_link", "RL_foot_link", "RR_foot_link")
 
 
-def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+def jc05p_rough_env_cfg(
+  play: bool = False,
+  *,
+  robot_cfg: EntityCfg | None = None,
+  action_scale: dict[str, float] | None = None,
+  base_height_target: float = 0.60,
+) -> ManagerBasedRlEnvCfg:
   """Create JC05P rough terrain velocity config."""
+  robot_cfg = robot_cfg or get_jc05p_robot_cfg()
+  action_scale = action_scale or JC05P_ACTION_SCALE
   cfg = make_quadruped_velocity_env_cfg(
-    robot_cfg=get_jc05p_robot_cfg(),
-    action_scale=JC05P_ACTION_SCALE,
+    robot_cfg=robot_cfg,
+    action_scale=action_scale,
     root_body_name="base_link",
     foot_site_names=_jc05p_foot_sites(),
     foot_body_names=_jc05p_foot_bodies(),
@@ -109,7 +123,7 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 
   joint_pos_action = cfg.actions["joint_pos"]
   assert isinstance(joint_pos_action, JointPositionActionCfg)
-  joint_pos_action.scale = JC05P_ACTION_SCALE
+  joint_pos_action.scale = action_scale
 
   twist_cmd = cfg.commands["twist"]
   assert isinstance(twist_cmd, UniformVelocityCommandCfg)
@@ -252,7 +266,7 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     func=mdp.base_height_above_terrain_l2,
     weight=-0.5,
     params={
-      "target_height": 0.60,
+      "target_height": base_height_target,
       "sensor_name": "terrain_scan",
     },
   )
@@ -497,6 +511,30 @@ def jc05p_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 def jc05p_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   """Create JC05P flat terrain velocity config."""
   cfg = jc05p_rough_env_cfg(play=play)
+
+  assert cfg.scene.terrain is not None
+  cfg.scene.terrain.terrain_type = "plane"
+  cfg.scene.terrain.terrain_generator = None
+  cfg.curriculum.pop("terrain_levels", None)
+  cfg.curriculum.pop("adaptive_terrain", None)
+  cfg.terminations.pop("out_of_terrain_bounds", None)
+
+  return cfg
+
+
+def jc05pv2_rough_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Create JC05P V2 rough terrain velocity config."""
+  return jc05p_rough_env_cfg(
+    play=play,
+    robot_cfg=get_jc05pv2_robot_cfg(),
+    action_scale=JC05PV2_ACTION_SCALE,
+    base_height_target=0.59,
+  )
+
+
+def jc05pv2_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Create JC05P V2 flat terrain velocity config."""
+  cfg = jc05pv2_rough_env_cfg(play=play)
 
   assert cfg.scene.terrain is not None
   cfg.scene.terrain.terrain_type = "plane"

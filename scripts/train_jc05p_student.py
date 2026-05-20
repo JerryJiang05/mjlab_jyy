@@ -49,6 +49,10 @@ def main() -> None:
       "Mjlab-Velocity-Flat-JC05P-RMA",
       "Mjlab-Velocity-Rough-JC05P",
       "Mjlab-Velocity-Flat-JC05P",
+      "Mjlab-Velocity-Rough-JC05PV2-RMA",
+      "Mjlab-Velocity-Flat-JC05PV2-RMA",
+      "Mjlab-Velocity-Rough-JC05PV2",
+      "Mjlab-Velocity-Flat-JC05PV2",
     ],
     help="Task ID to build the environment.",
   )

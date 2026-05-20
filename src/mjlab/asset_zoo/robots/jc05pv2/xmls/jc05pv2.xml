@@ -1,0 +1,204 @@
+<mujoco model="jc05pv2">
+  <compiler angle="radian" meshdir="meshes/" eulerseq="zyx"/>
+
+  <option timestep="0.005" gravity="0 0 -9.81" iterations="50" solver="Newton" integrator="RK4"/>
+  <size njmax="256" nconmax="128"/>
+
+  <visual>
+    <quality shadowsize="4096"/>
+    <map znear="0.02"/>
+  </visual>
+
+  <default>
+    <joint limited="true"/>
+    <motor ctrllimited="true"/>
+    <geom condim="3" friction="0.9 0.05 0.01" solref="0.02 1"/>
+    <default class="visualgeom">
+      <geom group="1" density="0" contype="0" conaffinity="0"/>
+    </default>
+    <default class="footgeom">
+      <geom group="1" density="0" contype="1" conaffinity="15" friction="1.0 0.05 0.01"/>
+    </default>
+    <default class="abad_joint_param">
+      <joint damping="0.0" frictionloss="0.0" armature="0.0"/>
+    </default>
+    <default class="thigh_joint_param">
+      <joint damping="0.0" frictionloss="0.0" armature="0.001"/>
+    </default>
+    <default class="calf_joint_param">
+      <joint damping="0.0" frictionloss="0.0" armature="0.001"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="512"/>
+    <texture name="texplane" type="2d" builtin="checker" rgb1=".2 .3 .4" rgb2=".1 .15 .2"
+             width="512" height="512" mark="cross" markrgb=".8 .8 .8"/>
+    <material name="groundplane" texture="texplane" texuniform="true" texrepeat="5 5" reflectance="0.2"/>
+    <material name="robot_white" rgba="0.89804 0.91765 0.92941 1"/>
+    <material name="robot_dark" rgba="0.25098 0.25098 0.25098 1"/>
+
+    <mesh name="base_link" file="base_link.STL"/>
+    <mesh name="imu" file="imu.STL"/>
+    <mesh name="FL_abad_link" file="FL_abad_link.STL"/>
+    <mesh name="FL_thigh_link" file="FL_thigh_link.STL"/>
+    <mesh name="FL_calf_link" file="FL_calf_link.STL"/>
+    <mesh name="FL_foot_link" file="FL_foot_link.STL"/>
+    <mesh name="FR_abad_link" file="FR_abad_link.STL"/>
+    <mesh name="FR_thigh_link" file="FR_thigh_link.STL"/>
+    <mesh name="FR_calf_link" file="FR_calf_link.STL"/>
+    <mesh name="FR_foot_link" file="FR_foot_link.STL"/>
+    <mesh name="RL_abad_link" file="RL_abad_link.STL"/>
+    <mesh name="RL_thigh_link" file="RL_thigh_link.STL"/>
+    <mesh name="RL_calf_link" file="RL_calf_link.STL"/>
+    <mesh name="RL_foot_link" file="RL_foot_link.STL"/>
+    <mesh name="RR_abad_link" file="RR_abad_link.STL"/>
+    <mesh name="RR_thigh_link" file="RR_thigh_link.STL"/>
+    <mesh name="RR_calf_link" file="RR_calf_link.STL"/>
+    <mesh name="RR_foot_link" file="RR_foot_link.STL"/>
+  </asset>
+
+  <worldbody>
+    <light directional="true" diffuse=".4 .4 .4" specular=".1 .1 .1" pos="0 0 5" dir="0 0 -1" castshadow="false"/>
+    <light directional="true" diffuse=".6 .6 .6" specular=".2 .2 .2" pos="0 0 4" dir="0 0 -1"/>
+    <body name="base_link" pos="0 0 0">
+      <freejoint/>
+      <camera name="track" pos="0 -2.2 0.8" zaxis="0 -1 0.35" mode="track"/>
+      <inertial pos="0.0020325 -2.3084E-05 0.05194" mass="24.131"
+                fullinertia="0.549 1.461 1.937 0.0 -0.010 0"/>
+      <geom type="mesh" mesh="base_link" material="robot_white" class="visualgeom"/>
+      <site name="imu" size="0.01" pos="0 0 0"/>
+      <geom type="mesh" mesh="imu" class="visualgeom"/>
+
+      <!-- Keep link and mesh names aligned with jc05p_description for sim2sim compatibility. -->
+      <body name="FL_abad_link" pos="0.28254 0.2025 0.057998">
+        <inertial pos="-0.0054365 2.3898E-14 0.0034876" mass="0.23068"
+                  fullinertia="0.00022479 0.00015562 0.00012616 -9.3972E-18 -3.2775E-05 2.3582E-16"/>
+        <joint name="FL_abad_joint" axis="0.98481 0 0.17365" range="-0.6981317007977318 0.7853981633974483" class="abad_joint_param"/>
+        <geom type="mesh" mesh="FL_abad_link" material="robot_white" class="visualgeom"/>
+        <body name="FL_thigh_link" pos="-0.032162 0 0.019715">
+          <inertial pos="-0.047608 0.0022986 -0.1823" mass="5.1"
+                    fullinertia="0.055 0.06 0.01 0.0 -0.01 0"/>
+          <joint name="FL_thigh_joint" axis="0 1 0" range="0 1.3089969389957472" class="thigh_joint_param"/>
+          <geom type="mesh" mesh="FL_thigh_link" material="robot_white" class="visualgeom"/>
+          <body name="FL_calf_link" pos="-0.074155 0 -0.37269">
+            <inertial pos="0.12328 -2.3283E-06 -0.099958" mass="1.2896"
+                      fullinertia="0.0054473 0.020891 0.015868 5.1411E-08 0.0085149 2.0634E-08"/>
+            <joint name="FL_calf_joint" axis="0 1 0" range="-1.3962634015954636 0" class="calf_joint_param"/>
+            <geom type="mesh" mesh="FL_calf_link" material="robot_white" class="visualgeom"/>
+            <body name="FL_foot_link" pos="0.25871 0 -0.20528">
+              <inertial pos="0.005308 -1.0859E-07 -0.011011" mass="0.13076"
+                        fullinertia="6.6223E-05 6.8236E-05 8.572E-05 1.5751E-09 9.0673E-06 7.3987E-10"/>
+              <geom type="mesh" mesh="FL_foot_link" material="robot_dark" class="footgeom"/>
+              <site name="FL_foot_site" pos="0 0 0" size="0.01" rgba="1 1 1 0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+
+      <body name="FR_abad_link" pos="0.28254 -0.2025 0.057998">
+        <inertial pos="-0.00543647132467495 2.38420394538252E-14 0.00348755199670023" mass="0.230678285331808"
+                  fullinertia="0.000224794215199855 0.000155620694286172 0.000126158479237647 -9.41033306500471E-18 -3.27749743694476E-05 2.35785023577992E-16"/>
+        <joint name="FR_abad_joint" axis="0.98481 0 0.17365" range="-0.7853981633974483 0.6981317007977318" class="abad_joint_param"/>
+        <geom type="mesh" mesh="FR_abad_link" material="robot_white" class="visualgeom"/>
+        <body name="FR_thigh_link" pos="-0.032162 0 0.019715">
+          <inertial pos="-0.047613 -0.0023556 -0.1823" mass="5.1"
+                    fullinertia="0.055 0.06 0.01 0.0 -0.01 0"/>
+          <joint name="FR_thigh_joint" axis="0 1 0" range="0 1.3089969389957472" class="thigh_joint_param"/>
+          <geom type="mesh" mesh="FR_thigh_link" material="robot_white" class="visualgeom"/>
+          <body name="FR_calf_link" pos="-0.074155 0 -0.37269">
+            <inertial pos="0.12328 -2.3255E-06 -0.099958" mass="1.2896"
+                      fullinertia="0.0054473 0.020891 0.015868 5.1806E-08 0.0085149 2.0378E-08"/>
+            <joint name="FR_calf_joint" axis="0 1 0" range="-1.3962634015954636 0" class="calf_joint_param"/>
+            <geom type="mesh" mesh="FR_calf_link" material="robot_white" class="visualgeom"/>
+            <body name="FR_foot_link" pos="0.25871 0 -0.20528">
+              <inertial pos="0.005308 -1.0859E-07 -0.011011" mass="0.13076"
+                        fullinertia="6.6223E-05 6.8236E-05 8.572E-05 1.5748E-09 9.0673E-06 7.3989E-10"/>
+              <geom type="mesh" mesh="FR_foot_link" material="robot_dark" class="footgeom"/>
+              <site name="FR_foot_site" pos="0 0 0" size="0.01" rgba="1 1 1 0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+
+      <body name="RL_abad_link" pos="-0.31246 0.2025 0.057998">
+        <inertial pos="-0.00543647132467506 2.38420394538252E-14 0.00348755199670019" mass="0.230678285331808"
+                  fullinertia="0.000224794215199857 0.000155620694286173 0.000126158479237647 -9.43714425887052E-18 -3.27749743694477E-05 2.35823576873143E-16"/>
+        <joint name="RL_abad_joint" axis="0.98481 0 0.17365" range="-0.6981317007977318 0.7853981633974483" class="abad_joint_param"/>
+        <geom type="mesh" mesh="RL_abad_link" material="robot_white" class="visualgeom"/>
+        <body name="RL_thigh_link" pos="-0.032162 0 0.019715">
+          <inertial pos="-0.047608 0.0022982 -0.1823" mass="5.1"
+                    fullinertia="0.055 0.06 0.01 0.0 -0.01 0"/>
+          <joint name="RL_thigh_joint" axis="0 1 0" range="0 1.3089969389957472" class="thigh_joint_param"/>
+          <geom type="mesh" mesh="RL_thigh_link" material="robot_white" class="visualgeom"/>
+          <body name="RL_calf_link" pos="-0.074155 0 -0.37269">
+            <inertial pos="0.12328 -2.3283E-06 -0.099958" mass="1.2896"
+                      fullinertia="0.0054473 0.020891 0.015868 5.1407E-08 0.0085149 2.0636E-08"/>
+            <joint name="RL_calf_joint" axis="0 1 0" range="-1.3962634015954636 0" class="calf_joint_param"/>
+            <geom type="mesh" mesh="RL_calf_link" material="robot_white" class="visualgeom"/>
+            <body name="RL_foot_link" pos="0.25871 0 -0.20528">
+              <inertial pos="0.005308 -1.086E-07 -0.011011" mass="0.13076"
+                        fullinertia="6.6223E-05 6.8236E-05 8.572E-05 1.5748E-09 9.0673E-06 7.3991E-10"/>
+              <geom type="mesh" mesh="RL_foot_link" material="robot_dark" class="footgeom"/>
+              <site name="RL_foot_site" pos="0 0 0" size="0.01" rgba="1 1 1 0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+
+      <body name="RR_abad_link" pos="-0.31246 -0.2025 0.057998">
+        <inertial pos="-0.00543647132467506 2.38697950294409E-14 0.00348755199670028" mass="0.230678285331808"
+                  fullinertia="0.000224794215199856 0.000155620694286172 0.000126158479237647 -9.41543515117833E-18 -3.27749743694476E-05 2.35805294363256E-16"/>
+        <joint name="RR_abad_joint" axis="0.98481 0 0.17365" range="-0.7853981633974483 0.6981317007977318" class="abad_joint_param"/>
+        <geom type="mesh" mesh="RR_abad_link" material="robot_white" class="visualgeom"/>
+        <body name="RR_thigh_link" pos="-0.032162 0 0.019715">
+          <inertial pos="-0.047613 -0.0023557 -0.1823" mass="5.1"
+                    fullinertia="0.055 0.06 0.01 0.0 -0.01 0"/>
+          <joint name="RR_thigh_joint" axis="0 1 0" range="0 1.3089969389957472" class="thigh_joint_param"/>
+          <geom type="mesh" mesh="RR_thigh_link" material="robot_white" class="visualgeom"/>
+          <body name="RR_calf_link" pos="-0.074155 0 -0.37269">
+            <inertial pos="0.12328 -2.3256E-06 -0.099958" mass="1.2896"
+                      fullinertia="0.0054473 0.020891 0.015868 5.1618E-08 0.0085149 2.0431E-08"/>
+            <joint name="RR_calf_joint" axis="0 1 0" range="-1.3962634015954636 0" class="calf_joint_param"/>
+            <geom type="mesh" mesh="RR_calf_link" material="robot_white" class="visualgeom"/>
+            <body name="RR_foot_link" pos="0.25871 0 -0.20528">
+              <inertial pos="0.005308 -1.086E-07 -0.011011" mass="0.13076"
+                        fullinertia="6.6223E-05 6.8236E-05 8.572E-05 1.5751E-09 9.0673E-06 7.3986E-10"/>
+              <geom type="mesh" mesh="RR_foot_link" material="robot_dark" class="footgeom"/>
+              <site name="RR_foot_site" pos="0 0 0" size="0.01" rgba="1 1 1 0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <motor name="motor_FL_abad" joint="FL_abad_joint" gear="1" ctrlrange="-300 300"/>
+    <motor name="motor_FL_thigh" joint="FL_thigh_joint" gear="1" ctrlrange="-400 400"/>
+    <motor name="motor_FL_calf" joint="FL_calf_joint" gear="1" ctrlrange="-400 400"/>
+
+    <motor name="motor_FR_abad" joint="FR_abad_joint" gear="1" ctrlrange="-300 300"/>
+    <motor name="motor_FR_thigh" joint="FR_thigh_joint" gear="1" ctrlrange="-400 400"/>
+    <motor name="motor_FR_calf" joint="FR_calf_joint" gear="1" ctrlrange="-400 400"/>
+
+    <motor name="motor_RL_abad" joint="RL_abad_joint" gear="1" ctrlrange="-300 300"/>
+    <motor name="motor_RL_thigh" joint="RL_thigh_joint" gear="1" ctrlrange="-400 400"/>
+    <motor name="motor_RL_calf" joint="RL_calf_joint" gear="1" ctrlrange="-400 400"/>
+
+    <motor name="motor_RR_abad" joint="RR_abad_joint" gear="1" ctrlrange="-300 300"/>
+    <motor name="motor_RR_thigh" joint="RR_thigh_joint" gear="1" ctrlrange="-400 400"/>
+    <motor name="motor_RR_calf" joint="RR_calf_joint" gear="1" ctrlrange="-400 400"/>
+  </actuator>
+
+  <sensor>
+    <framequat name="orientation" objtype="site" objname="imu"/>
+    <gyro name="angular-velocity" site="imu"/>
+    <accelerometer name="linear-acceleration" site="imu"/>
+
+    <force name="FL_foot_sensor" site="FL_foot_site"/>
+    <force name="FR_foot_sensor" site="FR_foot_site"/>
+    <force name="RL_foot_sensor" site="RL_foot_site"/>
+    <force name="RR_foot_sensor" site="RR_foot_site"/>
+  </sensor>
+</mujoco>

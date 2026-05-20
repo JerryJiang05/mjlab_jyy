@@ -51,3 +51,17 @@ def jc05p_rma_teacher_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     "critic": ("actor", "privileged"),
   }
   return cfg
+
+
+def jc05pv2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """Create PPO runner config for JC05P V2 velocity locomotion."""
+  cfg = jc05p_ppo_runner_cfg()
+  cfg.experiment_name = "jc05pv2_velocity"
+  return cfg
+
+
+def jc05pv2_rma_teacher_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """Create RMA teacher PPO runner config for JC05P V2 velocity locomotion."""
+  cfg = jc05p_rma_teacher_runner_cfg()
+  cfg.experiment_name = "jc05pv2_velocity_rma_teacher"
+  return cfg
