@@ -56,7 +56,7 @@ INIT_STATE = EntityCfg.InitialStateCfg(
     "RL_abad_joint": 0.02,
     "FR_abad_joint": -0.02,
     "RR_abad_joint": -0.02,
-    ".*_thigh_joint": 0.05,
+    ".*_thigh_joint": 0.10,
     ".*_calf_joint": -0.20,
   },
   joint_vel={".*": 0.0},
