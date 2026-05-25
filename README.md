@@ -94,7 +94,7 @@ For rough terrain:
 
 ```bash
 uv run play Mjlab-Velocity-Rough-JC05P-RMA \
-  --checkpoint-file logs/rsl_rl/jc05p_velocity_rma_teacher/<run>/model_1000.pt \
+  --checkpoint-file logs/rsl_rl/jc05p_velocity_rma_teacher/2026-05-22_00-05-05/model_19999.pt \
   --viewer viser \
   --num-envs 8 \
   --no-terminations True
