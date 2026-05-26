@@ -585,7 +585,11 @@ def feet_air_time_on_contact(
   last_air_time = sensor_data.last_air_time
   assert last_air_time is not None
   first_contact = sensor.compute_first_contact(env.step_dt)
-  reward = torch.sum((last_air_time - threshold) * first_contact.float(), dim=1)
+  
+  # 限制最大滞空时间，防止机器人通过长时间悬空刷分
+  max_air_time = 0.5 
+  clipped_air_time = torch.clamp(last_air_time, max=max_air_time)
+  reward = torch.sum((clipped_air_time - threshold) * first_contact.float(), dim=1)
 
   command = env.command_manager.get_command(command_name)
   assert command is not None

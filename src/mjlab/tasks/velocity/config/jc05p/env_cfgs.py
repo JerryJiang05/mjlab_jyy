@@ -342,7 +342,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["joint_mirror"] = RewardTermCfg(
     func=mdp.joint_mirror,
-    weight=-0.03,
+    weight=-0.15,#加大惩罚
     params={
       "asset_cfg": SceneEntityCfg("robot"),
       "mirror_joints": [
@@ -411,7 +411,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_duty_ratio"] = RewardTermCfg(
     func=mdp.feet_duty_ratio,
-    weight=-0.3,
+    weight=-1.0,#
     params={
       "sensor_name": "feet_ground_contact",
       "target": 0.55,
@@ -432,7 +432,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_air_time_variance"] = RewardTermCfg(
     func=mdp.feet_air_time_variance,
-    weight=-1.0,
+    weight=-2.0,
     params={"sensor_name": "feet_ground_contact"},
   )
   cfg.rewards["feet_height"] = RewardTermCfg(
