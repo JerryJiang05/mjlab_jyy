@@ -256,8 +256,8 @@ def jc05p_rough_env_cfg(
   cfg.rewards["track_ang_vel_z_exp"].weight = 1.5
   cfg.rewards["track_ang_vel_z_exp"].params["std"] = 0.5
 
-  cfg.rewards["lin_vel_z_l2"] = RewardTermCfg(func=mdp.lin_vel_z_l2, weight=-0.5)
-  cfg.rewards["ang_vel_xy_l2"] = RewardTermCfg(func=mdp.ang_vel_xy_l2, weight=-0.05)
+  cfg.rewards["lin_vel_z_l2"] = RewardTermCfg(func=mdp.lin_vel_z_l2, weight=-1.5)
+  cfg.rewards["ang_vel_xy_l2"] = RewardTermCfg(func=mdp.ang_vel_xy_l2, weight=-0.2)
   cfg.rewards["flat_orientation_l2"] = RewardTermCfg(
     func=envs_mdp.flat_orientation_l2,
     weight=-2.5,
@@ -389,12 +389,23 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_gait"] = RewardTermCfg(
     func=mdp.feet_gait,
-    weight=0.2,
+    weight=1.5,
     params={
       "sensor_name": "feet_ground_contact",
       "synced_feet_pair_names": [
         ("FL_foot_link", "RR_foot_link"),
         ("FR_foot_link", "RL_foot_link"),
+      ],
+    },
+  )
+  cfg.rewards["feet_anti_sync"] = RewardTermCfg(
+    func=mdp.feet_out_of_phase,
+    weight=1.5,
+    params={
+      "sensor_name": "feet_ground_contact",
+      "anti_synced_feet_pair_names": [
+        ("FL_foot_link", "FR_foot_link"), # 左右反相
+        ("FL_foot_link", "RL_foot_link"), # 前后反相
       ],
     },
   )

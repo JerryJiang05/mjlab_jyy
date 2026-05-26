@@ -67,7 +67,7 @@ def track_angular_velocity(
 
 def lin_vel_z_l2(
   env: ManagerBasedRlEnv,
-  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+  asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,#           
 ) -> torch.Tensor:
   """Penalize base linear velocity along z-axis."""
   asset: Entity = env.scene[asset_cfg.name]
@@ -359,6 +359,43 @@ def feet_height(
   total_command = _command_magnitude(env, command_name)
   active = (total_command > command_threshold).float()
   return cost * active
+
+class feet_out_of_phase:
+  """Reward alternating (out-of-phase) contact state for configured foot pairs.
+  Useful for enforcing trot gaits by anti-syncing adjacent legs.
+  """
+
+  def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRlEnv):
+    sensor_name: str = cfg.params["sensor_name"]
+    pair_names: list[tuple[str, str]] = cfg.params["anti_synced_feet_pair_names"]
+    sensor: ContactSensor = env.scene[sensor_name]
+    primary_names = sensor.primary_names
+
+    pair_indices: list[tuple[int, int]] = []
+    for lhs_name, rhs_name in pair_names:
+      lhs_idx = primary_names.index(lhs_name)
+      rhs_idx = primary_names.index(rhs_name)
+      pair_indices.append((lhs_idx, rhs_idx))
+    self._pair_indices = pair_indices
+
+  def __call__(
+    self,
+    env: ManagerBasedRlEnv,
+    sensor_name: str,
+    anti_synced_feet_pair_names,
+  ) -> torch.Tensor:
+    del anti_synced_feet_pair_names  # Resolved during initialization.
+    sensor: ContactSensor = env.scene[sensor_name]
+    found = sensor.data.found
+    assert found is not None
+    in_contact = (found > 0).float()
+
+    reward = torch.zeros((env.num_envs,), device=env.device)
+    for lhs_idx, rhs_idx in self._pair_indices:
+      # 当一条腿接触地面(1)而另一条腿在空中(0)时，差的绝对值为 1，获得最大奖励。
+      # 如果同时在空中(0-0=0)或同时在地面(1-1=0)，则没有奖励。
+      reward += torch.abs(in_contact[:, lhs_idx] - in_contact[:, rhs_idx])
+    return reward / max(len(self._pair_indices), 1)
 
 
 class upright:

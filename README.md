@@ -9,7 +9,7 @@ The main tasks are:
 ```text
 Mjlab-Velocity-Flat-JC05P-RMA
 Mjlab-Velocity-Rough-JC05P-RMA
-```
+```   
 
 The RMA teacher policy uses 141-dim proprioceptive actor observations plus a 32-dim latent encoded from a 60-dim privileged extrinsics vector. The critic uses actor observations plus privileged observations.
 
