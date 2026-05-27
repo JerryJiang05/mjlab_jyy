@@ -370,7 +370,7 @@ def jc05p_rough_env_cfg(
   cfg.rewards["action_rate_l2"].params = {"clip": 2.0}
   cfg.rewards["feet_air_time"] = RewardTermCfg(
     func=mdp.feet_air_time_on_contact,
-    weight=0.2,
+    weight=1.5,
     params={
       "sensor_name": "feet_ground_contact",
       "threshold": 0.25,
@@ -411,7 +411,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_duty_ratio"] = RewardTermCfg(
     func=mdp.feet_duty_ratio,
-    weight=-1.0,#
+    weight=-3.0,#
     params={
       "sensor_name": "feet_ground_contact",
       "target": 0.55,
@@ -432,7 +432,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_air_time_variance"] = RewardTermCfg(
     func=mdp.feet_air_time_variance,
-    weight=-2.0,
+    weight=-3.0,# 极致打压左右脚/前后脚行为不一致
     params={"sensor_name": "feet_ground_contact"},
   )
   cfg.rewards["feet_height"] = RewardTermCfg(
