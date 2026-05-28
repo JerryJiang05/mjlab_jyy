@@ -389,7 +389,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_gait"] = RewardTermCfg(
     func=mdp.feet_gait,
-    weight=1.5,
+    weight=0.2,# 从 1.5 暴降，防止它通过保持静态姿势刷分
     params={
       "sensor_name": "feet_ground_contact",
       "synced_feet_pair_names": [
@@ -400,7 +400,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_anti_sync"] = RewardTermCfg(
     func=mdp.feet_out_of_phase,
-    weight=1.5,
+    weight=0.2,
     params={
       "sensor_name": "feet_ground_contact",
       "anti_synced_feet_pair_names": [
@@ -422,7 +422,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_slide"] = RewardTermCfg(
     func=mdp.feet_slip,
-    weight=-0.03,
+    weight=-1.0,# 从 -0.03 增加到 -1.0，只要支撑腿敢滑行就严惩
     params={
       "sensor_name": "feet_ground_contact",
       "command_name": "twist",
