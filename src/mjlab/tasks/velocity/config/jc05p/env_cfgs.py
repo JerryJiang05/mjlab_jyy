@@ -309,7 +309,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["abad_joint_pos_penalty"] = RewardTermCfg(
     func=mdp.joint_pos_penalty,
-    weight=-0.06,
+    weight=-1.0,# 从 -0.06 巨幅提升，严厉惩罚侧摆关节偏离零位！
     params={
       "asset_cfg": SceneEntityCfg("robot", joint_names=(".*_abad_joint",)),
       "command_name": "twist",
@@ -342,7 +342,8 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["joint_mirror"] = RewardTermCfg(
     func=mdp.joint_mirror,
-    weight=-0.15,#加大惩罚
+    weight=-0.4,#加大惩罚
+                # 从 -0.15 进一步提升，彻底锁死左右腿必须对称镜像
     params={
       "asset_cfg": SceneEntityCfg("robot"),
       "mirror_joints": [
