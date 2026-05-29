@@ -347,12 +347,13 @@ def jc05p_rough_env_cfg(
     params={
       "asset_cfg": SceneEntityCfg("robot"),
       "mirror_joints": [
+        # 删除了所有的 thigh 和 calf 关节！让前后摆动自由交替！
         ("FL_abad_joint", "FR_abad_joint", -1),
-        ("FL_thigh_joint", "FR_thigh_joint", +1),
-        ("FL_calf_joint", "FR_calf_joint", +1),
+        #("FL_thigh_joint", "FR_thigh_joint", +1),
+        #("FL_calf_joint", "FR_calf_joint", +1),
         ("RL_abad_joint", "RR_abad_joint", -1),
-        ("RL_thigh_joint", "RR_thigh_joint", +1),
-        ("RL_calf_joint", "RR_calf_joint", +1),
+        #("RL_thigh_joint", "RR_thigh_joint", +1),
+        #("RL_calf_joint", "RR_calf_joint", +1),
       ],
     },
   )
@@ -390,7 +391,8 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_gait"] = RewardTermCfg(
     func=mdp.feet_gait,
-    weight=0.2,# 从 1.5 暴降，防止它通过保持静态姿势刷分
+    weight=0.8,# 从 1.5 暴降，防止它通过保持静态姿势刷分
+               # 回调奖励，重新强化对角线腿的同步性
     params={
       "sensor_name": "feet_ground_contact",
       "synced_feet_pair_names": [
@@ -401,7 +403,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_anti_sync"] = RewardTermCfg(
     func=mdp.feet_out_of_phase,
-    weight=0.2,
+    weight=0.8,# 回调奖励，重新强化左右/前后腿的反相交替
     params={
       "sensor_name": "feet_ground_contact",
       "anti_synced_feet_pair_names": [
@@ -459,7 +461,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_swing_height"] = RewardTermCfg(
     func=mdp.feet_swing_height,
-    weight=-0.5,
+    weight=-2.0,# 施加重罚，严禁超过目标高度的高抬腿行为
     params={
       "sensor_name": "feet_ground_contact",
       "height_sensor_name": "foot_height_scan",
