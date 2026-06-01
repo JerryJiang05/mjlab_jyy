@@ -251,7 +251,7 @@ def jc05p_rough_env_cfg(
 
   cfg.rewards["track_lin_vel_xy_exp"] = cfg.rewards.pop("track_linear_velocity")
   cfg.rewards["track_ang_vel_z_exp"] = cfg.rewards.pop("track_angular_velocity")
-  cfg.rewards["track_lin_vel_xy_exp"].weight = 3.0
+  cfg.rewards["track_lin_vel_xy_exp"].weight = 5.0# 绝对的最高优先级：必须往前跑！
   cfg.rewards["track_lin_vel_xy_exp"].params["std"] = 0.5
   cfg.rewards["track_ang_vel_z_exp"].weight = 1.5
   cfg.rewards["track_ang_vel_z_exp"].params["std"] = 0.5
@@ -320,7 +320,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["thigh_joint_pos_penalty"] = RewardTermCfg(
     func=mdp.joint_pos_penalty,
-    weight=0.0,
+    weight=-1.0,# 激活大腿关节惩罚，防止过度蜷缩
     params={
       "asset_cfg": SceneEntityCfg("robot", joint_names=(".*_thigh_joint",)),
       "command_name": "twist",
@@ -331,7 +331,8 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["calf_joint_pos_penalty"] = RewardTermCfg(
     func=mdp.joint_pos_penalty,
-    weight=0.0,
+    weight=-1.0,# 激活小腿关节惩罚，强制恢复左右侧腿型的对称性
+                # 施加重压，严禁大腿关节# 施加重压，严禁小腿（膝关节）异常弯曲摆
     params={
       "asset_cfg": SceneEntityCfg("robot", joint_names=(".*_calf_joint",)),
       "command_name": "twist",
@@ -382,7 +383,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_contact_without_cmd"] = RewardTermCfg(
     func=mdp.feet_contact_without_cmd,
-    weight=0.0,
+    weight=2.0,# 激活重赏！零速状态下，四只脚必须全部着地，治愈金鸡独立
     params={
       "sensor_name": "feet_ground_contact",
       "command_name": "twist",
@@ -391,7 +392,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_gait"] = RewardTermCfg(
     func=mdp.feet_gait,
-    weight=0.8,# 从 1.5 暴降，防止它通过保持静态姿势刷分
+    weight=1.5,# 从 1.5 暴降，防止它通过保持静态姿势刷分
                # 回调奖励，重新强化对角线腿的同步性
     params={
       "sensor_name": "feet_ground_contact",
@@ -403,7 +404,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_anti_sync"] = RewardTermCfg(
     func=mdp.feet_out_of_phase,
-    weight=0.8,# 回调奖励，重新强化左右/前后腿的反相交替
+    weight=1.5,# 回调奖励，重新强化左右/前后腿的反相交替
     params={
       "sensor_name": "feet_ground_contact",
       "anti_synced_feet_pair_names": [
@@ -414,7 +415,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_duty_ratio"] = RewardTermCfg(
     func=mdp.feet_duty_ratio,
-    weight=-3.0,#
+    weight=-1.0,# 适度放松占空比高压
     params={
       "sensor_name": "feet_ground_contact",
       "target": 0.55,
@@ -425,7 +426,8 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_slide"] = RewardTermCfg(
     func=mdp.feet_slip,
-    weight=-1.0,# 从 -0.03 增加到 -1.0，只要支撑腿敢滑行就严惩
+    weight=-0.2,# 从 -0.03 增加到 -1.0，只要支撑腿敢滑行就严惩
+                # 降低打滑惩罚，消除它对迈步落地的恐惧
     params={
       "sensor_name": "feet_ground_contact",
       "command_name": "twist",

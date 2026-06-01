@@ -94,7 +94,7 @@ For rough terrain:
 
 ```bash
 uv run play Mjlab-Velocity-Rough-JC05P-RMA \
-  --checkpoint-file logs/rsl_rl/jc05p_velocity_rma_teacher/2026-05-22_00-05-05/model_19999.pt \
+  --checkpoint-file logs/rsl_rl/jc05p_velocity_rma_teacher/2026-05-28_11-40-45/model_9999.pt \
   --viewer viser \
   --num-envs 8 \
   --no-terminations True
@@ -159,7 +159,7 @@ Play directly from a W&B run by passing the run path. If no checkpoint name is p
 
 ```bash
 uv run play Mjlab-Velocity-Flat-JC05P-RMA \
-  --wandb-run-path <entity>/jc05_mjlab/<run_id> \
+  --checkpoint-file logs/rsl_rl/jc05p_velocity_rma_teacher/2026-05-27_23-58-40/model_15700.pt \
   --viewer viser \
   --num-envs 8 \
   --no-terminations True
