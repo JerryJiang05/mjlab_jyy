@@ -400,6 +400,8 @@ def jc05p_rough_env_cfg(
         ("FL_foot_link", "RR_foot_link"),
         ("FR_foot_link", "RL_foot_link"),
       ],
+      "command_name": "twist",            # [在此处插入] 关联我们刚才加的参数
+      "command_threshold": 0.1,           # [在此处插入]
     },
   )
   cfg.rewards["feet_anti_sync"] = RewardTermCfg(
@@ -411,6 +413,8 @@ def jc05p_rough_env_cfg(
         ("FL_foot_link", "FR_foot_link"), # 左右反相
         ("FL_foot_link", "RL_foot_link"), # 前后反相
       ],
+      "command_name": "twist",            # [在此处插入] 关联我们刚才加的参数
+      "command_threshold": 0.1,           # [在此处插入]
     },
   )
   cfg.rewards["feet_duty_ratio"] = RewardTermCfg(
@@ -437,7 +441,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_air_time_variance"] = RewardTermCfg(
     func=mdp.feet_air_time_variance,
-    weight=-3.0,# 极致打压左右脚/前后脚行为不一致
+    weight=-6.0,# 极致打压左右脚/前后脚行为不一致
     params={"sensor_name": "feet_ground_contact"},
   )
   cfg.rewards["feet_height"] = RewardTermCfg(

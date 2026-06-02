@@ -279,13 +279,16 @@ class feet_gait:
       pair_indices.append((lhs_idx, rhs_idx))
     self._pair_indices = pair_indices
 
+
   def __call__(
     self,
     env: ManagerBasedRlEnv,
     sensor_name: str,
     synced_feet_pair_names,
+    command_name: str = "twist",
+    command_threshold: float = 0.1,
   ) -> torch.Tensor:
-    del synced_feet_pair_names  # Resolved during initialization.
+    del synced_feet_pair_names
     sensor: ContactSensor = env.scene[sensor_name]
     found = sensor.data.found
     assert found is not None
@@ -294,7 +297,11 @@ class feet_gait:
     reward = torch.zeros((env.num_envs,), device=env.device)
     for lhs_idx, rhs_idx in self._pair_indices:
       reward += 1.0 - torch.abs(in_contact[:, lhs_idx] - in_contact[:, rhs_idx])
-    return reward / max(len(self._pair_indices), 1)
+      
+    total_command = _command_magnitude(env, command_name)
+    active = (total_command > command_threshold).float()
+    
+    return (reward / max(len(self._pair_indices), 1)) * active
 
 
 def feet_air_time_variance(
@@ -383,6 +390,8 @@ class feet_out_of_phase:
     env: ManagerBasedRlEnv,
     sensor_name: str,
     anti_synced_feet_pair_names,
+    command_name: str = "twist",       # [新增]
+    command_threshold: float = 0.1,    # [新增]
   ) -> torch.Tensor:
     del anti_synced_feet_pair_names  # Resolved during initialization.
     sensor: ContactSensor = env.scene[sensor_name]
@@ -395,7 +404,12 @@ class feet_out_of_phase:
       # 当一条腿接触地面(1)而另一条腿在空中(0)时，差的绝对值为 1，获得最大奖励。
       # 如果同时在空中(0-0=0)或同时在地面(1-1=0)，则没有奖励。
       reward += torch.abs(in_contact[:, lhs_idx] - in_contact[:, rhs_idx])
-    return reward / max(len(self._pair_indices), 1)
+      
+    # [新增] 计算当前指令大小，只有在运动时才给予奖励
+    total_command = _command_magnitude(env, command_name)
+    active = (total_command > command_threshold).float()
+    
+    return (reward / max(len(self._pair_indices), 1)) * active
 
 
 class upright:
@@ -587,7 +601,7 @@ def feet_air_time_on_contact(
   first_contact = sensor.compute_first_contact(env.step_dt)
   
   # 限制最大滞空时间，防止机器人通过长时间悬空刷分
-  max_air_time = 0.5 
+  max_air_time = 0.25# 限制最大滞空时间，防止机器人通过长时间悬空刷分，逼近真实的 Trot 步态滞空时间 
   clipped_air_time = torch.clamp(last_air_time, max=max_air_time)
   reward = torch.sum((clipped_air_time - threshold) * first_contact.float(), dim=1)
 
