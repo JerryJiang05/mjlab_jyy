@@ -257,7 +257,12 @@ def jc05p_rough_env_cfg(
   cfg.rewards["track_ang_vel_z_exp"].params["std"] = 0.5
 
   cfg.rewards["lin_vel_z_l2"] = RewardTermCfg(func=mdp.lin_vel_z_l2, weight=-1.5)
-  cfg.rewards["ang_vel_xy_l2"] = RewardTermCfg(func=mdp.ang_vel_xy_l2, weight=-0.2)
+  
+  cfg.rewards["ang_vel_xy_l2"] = RewardTermCfg(
+    func=mdp.ang_vel_xy_l2, 
+    weight=-0.8, # 从 -0.2 加重到 -0.8，严厉抑制因为瘸腿导致的代偿性躯干摇晃
+  )
+  
   cfg.rewards["flat_orientation_l2"] = RewardTermCfg(
     func=envs_mdp.flat_orientation_l2,
     weight=-2.5,
@@ -371,19 +376,21 @@ def jc05p_rough_env_cfg(
   cfg.rewards["action_rate_l2"].func = mdp.clipped_action_rate_l2
   cfg.rewards["action_rate_l2"].weight = -0.03
   cfg.rewards["action_rate_l2"].params = {"clip": 2.0}
+
+  # +++ 替换为这段新代码 +++
   cfg.rewards["feet_air_time"] = RewardTermCfg(
     func=mdp.feet_air_time_on_contact,
     weight=1.5,
     params={
       "sensor_name": "feet_ground_contact",
-      "threshold": 0.25,
+      "threshold": 0.15,  # 【关键修改】降低阈值到 0.15s，使其在 0.15~0.25s 之间能获得真正的正向奖励
       "command_name": "twist",
       "command_threshold": 0.1,
     },
   )
   cfg.rewards["feet_contact_without_cmd"] = RewardTermCfg(
     func=mdp.feet_contact_without_cmd,
-    weight=2.0,# 激活重赏！零速状态下，四只脚必须全部着地，治愈金鸡独立
+    weight=2.0,
     params={
       "sensor_name": "feet_ground_contact",
       "command_name": "twist",
@@ -392,31 +399,34 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_gait"] = RewardTermCfg(
     func=mdp.feet_gait,
-    weight=1.5,# 从 1.5 暴降，防止它通过保持静态姿势刷分
-               # 回调奖励，重新强化对角线腿的同步性
+    weight=1.5,
     params={
       "sensor_name": "feet_ground_contact",
       "synced_feet_pair_names": [
         ("FL_foot_link", "RR_foot_link"),
         ("FR_foot_link", "RL_foot_link"),
       ],
-      "command_name": "twist",            # [在此处插入] 关联我们刚才加的参数
-      "command_threshold": 0.1,           # [在此处插入]
+      "command_name": "twist",
+      "command_threshold": 0.1,
     },
   )
   cfg.rewards["feet_anti_sync"] = RewardTermCfg(
     func=mdp.feet_out_of_phase,
-    weight=1.5,# 回调奖励，重新强化左右/前后腿的反相交替
+    weight=1.5,
     params={
       "sensor_name": "feet_ground_contact",
       "anti_synced_feet_pair_names": [
-        ("FL_foot_link", "FR_foot_link"), # 左右反相
-        ("FL_foot_link", "RL_foot_link"), # 前后反相
+        ("FL_foot_link", "FR_foot_link"), # 前腿左右反相
+        ("RL_foot_link", "RR_foot_link"), # 【关键修改】补上后腿左右反相
+        ("FL_foot_link", "RL_foot_link"), # 左侧前后反相
+        ("FR_foot_link", "RR_foot_link"), # 【关键修改】补上右侧前后反相
       ],
-      "command_name": "twist",            # [在此处插入] 关联我们刚才加的参数
-      "command_threshold": 0.1,           # [在此处插入]
+      "command_name": "twist",
+      "command_threshold": 0.1,
     },
   )
+
+
   cfg.rewards["feet_duty_ratio"] = RewardTermCfg(
     func=mdp.feet_duty_ratio,
     weight=-1.0,# 适度放松占空比高压
