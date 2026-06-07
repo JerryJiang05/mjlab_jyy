@@ -127,7 +127,9 @@ def jc05p_rough_env_cfg(
 
   twist_cmd = cfg.commands["twist"]
   assert isinstance(twist_cmd, UniformVelocityCommandCfg)
-  twist_cmd.rel_standing_envs = 0.02
+  #twist_cmd.rel_standing_envs = 0.02
+  # +++ 替换为这段新代码 +++
+  twist_cmd.rel_standing_envs = 0.15  # 让更多环境处于静止，强制网络重视站立惩罚
   twist_cmd.rel_heading_envs = 0.0
   twist_cmd.rel_forward_envs = 0.0
   twist_cmd.heading_command = False
@@ -312,9 +314,10 @@ def jc05p_rough_env_cfg(
     func=envs_mdp.joint_pos_limits,
     weight=-10.0,
   )
+
   cfg.rewards["abad_joint_pos_penalty"] = RewardTermCfg(
     func=mdp.joint_pos_penalty,
-    weight=-1.0,# 从 -0.06 巨幅提升，严厉惩罚侧摆关节偏离零位！
+    weight=-4.0, # 极重惩罚，彻底打断它通过劈叉或侧偏来代偿平衡的念头
     params={
       "asset_cfg": SceneEntityCfg("robot", joint_names=(".*_abad_joint",)),
       "command_name": "twist",
@@ -323,6 +326,7 @@ def jc05p_rough_env_cfg(
       "stand_still_scale": 5.0,
     },
   )
+
   cfg.rewards["thigh_joint_pos_penalty"] = RewardTermCfg(
     func=mdp.joint_pos_penalty,
     weight=-1.0,# 激活大腿关节惩罚，防止过度蜷缩
@@ -346,23 +350,23 @@ def jc05p_rough_env_cfg(
       "stand_still_scale": 5.0,
     },
   )
+
   cfg.rewards["joint_mirror"] = RewardTermCfg(
     func=mdp.joint_mirror,
-    weight=-0.4,#加大惩罚
-                # 从 -0.15 进一步提升，彻底锁死左右腿必须对称镜像
+    weight=-3.0, # 施加毁灭性惩罚，强制左右完全对称
     params={
       "asset_cfg": SceneEntityCfg("robot"),
       "mirror_joints": [
-        # 删除了所有的 thigh 和 calf 关节！让前后摆动自由交替！
         ("FL_abad_joint", "FR_abad_joint", -1),
-        #("FL_thigh_joint", "FR_thigh_joint", +1),
-        #("FL_calf_joint", "FR_calf_joint", +1),
+        ("FL_thigh_joint", "FR_thigh_joint", +1), # 【恢复约束】前腿大腿必须对称
+        ("FL_calf_joint", "FR_calf_joint", +1),   # 【恢复约束】前腿小腿必须对称
         ("RL_abad_joint", "RR_abad_joint", -1),
-        #("RL_thigh_joint", "RR_thigh_joint", +1),
-        #("RL_calf_joint", "RR_calf_joint", +1),
+        ("RL_thigh_joint", "RR_thigh_joint", +1), # 【恢复约束】后腿大腿必须对称
+        ("RL_calf_joint", "RR_calf_joint", +1),   # 【恢复约束】后腿小腿必须对称
       ],
     },
   )
+
   cfg.rewards["stand_still"] = RewardTermCfg(
     func=mdp.stand_still,
     weight=-3.0,
