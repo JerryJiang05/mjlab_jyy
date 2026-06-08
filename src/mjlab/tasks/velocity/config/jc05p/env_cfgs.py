@@ -295,7 +295,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["joint_acc_l2"] = RewardTermCfg(
     func=envs_mdp.joint_acc_l2,
-    weight=-2e-7,
+    weight=-1.5e-6, # 惩罚力度增大 7.5 倍，杜绝关节急刹车（空中停滞卡顿）
     params={"asset_cfg": SceneEntityCfg("robot", joint_names=(".*",))},
   )
   cfg.rewards["joint_power"] = RewardTermCfg(
@@ -351,18 +351,16 @@ def jc05p_rough_env_cfg(
     },
   )
 
+  # +++ 替换为这段新代码 +++
   cfg.rewards["joint_mirror"] = RewardTermCfg(
     func=mdp.joint_mirror,
-    weight=-3.0, # 施加毁灭性惩罚，强制左右完全对称
+    weight=-3.0, # 依然重罚侧摆，锁死底盘左右晃动
     params={
       "asset_cfg": SceneEntityCfg("robot"),
       "mirror_joints": [
+        # 只镜像侧摆关节！绝对不能镜像同一个瞬间的大腿和小腿！
         ("FL_abad_joint", "FR_abad_joint", -1),
-        ("FL_thigh_joint", "FR_thigh_joint", +1), # 【恢复约束】前腿大腿必须对称
-        ("FL_calf_joint", "FR_calf_joint", +1),   # 【恢复约束】前腿小腿必须对称
         ("RL_abad_joint", "RR_abad_joint", -1),
-        ("RL_thigh_joint", "RR_thigh_joint", +1), # 【恢复约束】后腿大腿必须对称
-        ("RL_calf_joint", "RR_calf_joint", +1),   # 【恢复约束】后腿小腿必须对称
       ],
     },
   )
@@ -378,7 +376,7 @@ def jc05p_rough_env_cfg(
   )
 
   cfg.rewards["action_rate_l2"].func = mdp.clipped_action_rate_l2
-  cfg.rewards["action_rate_l2"].weight = -0.03
+  cfg.rewards["action_rate_l2"].weight = -0.1 # 惩罚力度增大 3 倍多，强制神经网络输出极其平滑、连贯的指令流
   cfg.rewards["action_rate_l2"].params = {"clip": 2.0}
 
   # +++ 替换为这段新代码 +++
@@ -392,6 +390,7 @@ def jc05p_rough_env_cfg(
       "command_threshold": 0.1,
     },
   )
+
   cfg.rewards["feet_contact_without_cmd"] = RewardTermCfg(
     func=mdp.feet_contact_without_cmd,
     weight=2.0,
@@ -479,13 +478,14 @@ def jc05p_rough_env_cfg(
       "asset_cfg": SceneEntityCfg("robot", site_names=_jc05p_foot_sites()),
     },
   )
+
   cfg.rewards["feet_swing_height"] = RewardTermCfg(
     func=mdp.feet_swing_height,
-    weight=-2.0,# 施加重罚，严禁超过目标高度的高抬腿行为
+    weight=-6.0, # 极度重罚！无论哪条腿，只要峰值高度偏离目标值，就狠狠扣分，逼迫四腿高度一致
     params={
       "sensor_name": "feet_ground_contact",
       "height_sensor_name": "foot_height_scan",
-      "target_height": 0.10,
+      "target_height": 0.08, # 稍微压低一点期望抬腿高度（0.08m 足够正常越障，越低动作越连贯）
       "command_name": "twist",
       "command_threshold": 0.1,
     },
