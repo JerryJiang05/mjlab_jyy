@@ -253,22 +253,24 @@ def jc05p_rough_env_cfg(
 
   cfg.rewards["track_lin_vel_xy_exp"] = cfg.rewards.pop("track_linear_velocity")
   cfg.rewards["track_ang_vel_z_exp"] = cfg.rewards.pop("track_angular_velocity")
-  cfg.rewards["track_lin_vel_xy_exp"].weight = 5.0# 绝对的最高优先级：必须往前跑！
+  cfg.rewards["track_lin_vel_xy_exp"].weight = 12.0# 绝对的最高优先级：必须往前跑！
   cfg.rewards["track_lin_vel_xy_exp"].params["std"] = 0.5
   cfg.rewards["track_ang_vel_z_exp"].weight = 1.5
   cfg.rewards["track_ang_vel_z_exp"].params["std"] = 0.5
 
-  cfg.rewards["lin_vel_z_l2"] = RewardTermCfg(func=mdp.lin_vel_z_l2, weight=-1.5)
   
+  cfg.rewards["lin_vel_z_l2"] = RewardTermCfg(func=mdp.lin_vel_z_l2, weight=-1.0) 
+
   cfg.rewards["ang_vel_xy_l2"] = RewardTermCfg(
     func=mdp.ang_vel_xy_l2, 
-    weight=-0.8, # 从 -0.2 加重到 -0.8，严厉抑制因为瘸腿导致的代偿性躯干摇晃
+    weight=-0.5, 
   )
   
   cfg.rewards["flat_orientation_l2"] = RewardTermCfg(
     func=envs_mdp.flat_orientation_l2,
-    weight=-2.5,
+    weight=-0.5, 
   )
+
   cfg.rewards["base_height_l2"] = RewardTermCfg(
     func=mdp.base_height_above_terrain_l2,
     weight=-0.5,
@@ -295,7 +297,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["joint_acc_l2"] = RewardTermCfg(
     func=envs_mdp.joint_acc_l2,
-    weight=-1.5e-6, # 惩罚力度增大 7.5 倍，杜绝关节急刹车（空中停滞卡顿）
+    weight=-5e-7, 
     params={"asset_cfg": SceneEntityCfg("robot", joint_names=(".*",))},
   )
   cfg.rewards["joint_power"] = RewardTermCfg(
@@ -376,7 +378,7 @@ def jc05p_rough_env_cfg(
   )
 
   cfg.rewards["action_rate_l2"].func = mdp.clipped_action_rate_l2
-  cfg.rewards["action_rate_l2"].weight = -0.1 # 惩罚力度增大 3 倍多，强制神经网络输出极其平滑、连贯的指令流
+  cfg.rewards["action_rate_l2"].weight = -0.05 
   cfg.rewards["action_rate_l2"].params = {"clip": 2.0}
 
   # +++ 替换为这段新代码 +++
@@ -385,7 +387,7 @@ def jc05p_rough_env_cfg(
     weight=1.5,
     params={
       "sensor_name": "feet_ground_contact",
-      "threshold": 0.15,  # 【关键修改】降低阈值到 0.15s，使其在 0.15~0.25s 之间能获得真正的正向奖励
+      "threshold": 0.0,  #【核心修改】彻底关闭滞空时间奖励！有了抬腿高度约束，不需要再重复奖励滞空，从根源杜绝空中挂机
       "command_name": "twist",
       "command_threshold": 0.1,
     },
@@ -432,7 +434,7 @@ def jc05p_rough_env_cfg(
 
   cfg.rewards["feet_duty_ratio"] = RewardTermCfg(
     func=mdp.feet_duty_ratio,
-    weight=-1.0,# 适度放松占空比高压
+    weight=-1.0, 
     params={
       "sensor_name": "feet_ground_contact",
       "target": 0.55,
@@ -441,6 +443,7 @@ def jc05p_rough_env_cfg(
       "command_threshold": 0.1,
     },
   )
+
   cfg.rewards["feet_slide"] = RewardTermCfg(
     func=mdp.feet_slip,
     weight=-0.2,# 从 -0.03 增加到 -1.0，只要支撑腿敢滑行就严惩
@@ -454,7 +457,7 @@ def jc05p_rough_env_cfg(
   )
   cfg.rewards["feet_air_time_variance"] = RewardTermCfg(
     func=mdp.feet_air_time_variance,
-    weight=-6.0,# 极致打压左右脚/前后脚行为不一致
+    weight=-2.0,
     params={"sensor_name": "feet_ground_contact"},
   )
   cfg.rewards["feet_height"] = RewardTermCfg(
@@ -481,7 +484,7 @@ def jc05p_rough_env_cfg(
 
   cfg.rewards["feet_swing_height"] = RewardTermCfg(
     func=mdp.feet_swing_height,
-    weight=-6.0, # 极度重罚！无论哪条腿，只要峰值高度偏离目标值，就狠狠扣分，逼迫四腿高度一致
+    weight=-2.0, 
     params={
       "sensor_name": "feet_ground_contact",
       "height_sensor_name": "foot_height_scan",
